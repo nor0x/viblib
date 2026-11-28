@@ -113,7 +113,7 @@ Configure in the repository settings:
 | Kind | Name | |
 |---|---|---|
 | secret | `MONSTERASP_HOST`, `MONSTERASP_USERNAME`, `MONSTERASP_PASSWORD` | SFTP login. Until these exist, pushes only build and test, and the ingest is skipped. |
-| variable | `MONSTERASP_URL` | site URL, enables the smoke tests |
+| variable or secret | `MONSTERASP_URL` | site URL, enables the smoke tests |
 | secret (optional) | `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` | use a language model for book extraction in the ingest (Claude wins if both are set; the manual **Ingest** run has an `extractor` input to choose) |
 
 For the first fill, run **Ingest** manually with `after` set to a past date (for example `2026-06-01`).

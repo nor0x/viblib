@@ -92,6 +92,8 @@ jobs:
       MONSTERASP_HOST: ${{ secrets.MONSTERASP_HOST }}
       MONSTERASP_USERNAME: ${{ secrets.MONSTERASP_USERNAME }}
       LFTP_PASSWORD: ${{ secrets.MONSTERASP_PASSWORD }}
+      # Site URL for the smoke tests: a repository variable or, equally, a secret.
+      SITE_URL: ${{ vars.MONSTERASP_URL || secrets.MONSTERASP_URL }}
 
     steps:
       - name: Checkout
@@ -142,9 +144,7 @@ jobs:
       # /api/stats queries every table, so a JSON answer proves the app started and the
       # migrations ran. The counts may be zero until the "Ingest" workflow has run once.
       - name: Smoke test API
-        if: vars.MONSTERASP_URL != ''
-        env:
-          SITE_URL: ${{ vars.MONSTERASP_URL }}
+        if: env.SITE_URL != ''
         run: |
           for attempt in 1 2 3 4 5 6; do
             body=$(curl -s --fail "${SITE_URL%/}/api/stats" || true)
@@ -159,9 +159,7 @@ jobs:
       # The SPA fallback answers any path with index.html, so check that the entry script
       # index.html imports really comes back as JavaScript.
       - name: Smoke test web app
-        if: vars.MONSTERASP_URL != ''
-        env:
-          SITE_URL: ${{ vars.MONSTERASP_URL }}
+        if: env.SITE_URL != ''
         run: |
           script=$(curl -s --fail "${SITE_URL%/}/" | grep -o '/_app/immutable/entry/start\.[^"]*\.js' | head -n1)
           [ -n "$script" ] || { echo "::error::No SvelteKit entry script found in index.html"; exit 1; }

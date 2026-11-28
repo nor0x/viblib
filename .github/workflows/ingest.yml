@@ -48,6 +48,8 @@ env:
   MONSTERASP_HOST: ${{ secrets.MONSTERASP_HOST }}
   MONSTERASP_USERNAME: ${{ secrets.MONSTERASP_USERNAME }}
   LFTP_PASSWORD: ${{ secrets.MONSTERASP_PASSWORD }}
+  # Site URL for the smoke test: a repository variable or, equally, a secret.
+  SITE_URL: ${{ vars.MONSTERASP_URL || secrets.MONSTERASP_URL }}
   DOTNET_CLI_TELEMETRY_OPTOUT: 1
   DOTNET_NOLOGO: 1
 
@@ -209,9 +211,7 @@ jobs:
         run: bash .github/scripts/sftp.sh 'rm -f /wwwroot/app_offline.htm'
 
       - name: Smoke test
-        if: vars.MONSTERASP_URL != ''
-        env:
-          SITE_URL: ${{ vars.MONSTERASP_URL }}
+        if: env.SITE_URL != ''
         run: |
           for attempt in 1 2 3 4 5 6; do
             posts=$(curl -s --fail "${SITE_URL%/}/api/stats" | jq -r '.posts // 0' 2>/dev/null || echo 0)
