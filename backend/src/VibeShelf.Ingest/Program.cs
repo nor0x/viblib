@@ -3,6 +3,7 @@ using Anthropic;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using OpenAI.Chat;
 using VibeShelf.Core;
 using VibeShelf.Core.Data;
 using VibeShelf.Core.Extraction;
@@ -28,8 +29,9 @@ const string Usage = """
       --before <yyyy-mm-dd>   only posts created before this date (default: now)
       --min-comments <n>      skip posts with fewer comments (default 5)
       --max-posts <n>         stop syncing after n posts
-      --extractor <name>      heuristic | claude | auto (default auto: claude when ANTHROPIC_API_KEY is set)
-      --model <id>            Claude model for --extractor claude (default claude-opus-5-5)
+      --extractor <name>      heuristic | claude | openai | auto (default auto: claude when ANTHROPIC_API_KEY
+                              is set, else openai when OPENAI_API_KEY is set, else heuristic)
+      --model <id>            model for the claude (default claude-opus-5-5) or openai (default gpt-6-luna) extractor
       --force                 re-run extraction / re-fetch comments for already processed posts
       --concurrency <n>       parallel requests for images and Open Library (default 3)
       --time-limit <minutes>  stop cleanly after this long and keep finished work (exit code 0)
@@ -119,6 +121,12 @@ catch (OperationCanceledException) when (timeLimit.IsCancellationRequested && !c
 {
     log.LogWarning("Time limit reached. Finished work is saved; the next run continues from here.");
 }
+catch (Exception ex) when (PipelineRunner.IsAccountError(ex))
+{
+    // Already logged by the pipeline; fail the run (and any CI job) without a stack trace.
+    await FinalizeDatabaseAsync();
+    return 2;
+}
 catch (OperationCanceledException)
 {
     log.LogWarning("Cancelled. Finished work is saved; re-run to continue.");
@@ -148,14 +156,28 @@ async Task FinalizeDatabaseAsync()
 
 IBookExtractor CreateExtractor(string name, string? model)
 {
-    var hasKey = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ANTHROPIC_API_KEY"));
-    if (name == "claude" || name == "auto" && hasKey)
+    var anthropicKey = Environment.GetEnvironmentVariable("ANTHROPIC_API_KEY");
+    var openAiKey = Environment.GetEnvironmentVariable("OPENAI_API_KEY");
+    // auto: Claude, then OpenAI, then the free heuristics, depending on which keys are present.
+    if (name == "auto")
+        name = !string.IsNullOrWhiteSpace(anthropicKey) ? "claude" : !string.IsNullOrWhiteSpace(openAiKey) ? "openai" : "heuristic";
+
+    switch (name)
     {
-        if (!hasKey) throw new InvalidOperationException("--extractor claude needs ANTHROPIC_API_KEY");
-        return new ClaudeBookExtractor(new AnthropicClient(), model ?? ClaudeBookExtractor.DefaultModel,
-            loggerFactory.CreateLogger<ClaudeBookExtractor>());
+        case "claude":
+            if (string.IsNullOrWhiteSpace(anthropicKey)) throw new InvalidOperationException("--extractor claude needs ANTHROPIC_API_KEY");
+            return new ClaudeBookExtractor(new AnthropicClient(), model ?? ClaudeBookExtractor.DefaultModel,
+                loggerFactory.CreateLogger<ClaudeBookExtractor>());
+        case "openai":
+            if (string.IsNullOrWhiteSpace(openAiKey)) throw new InvalidOperationException("--extractor openai needs OPENAI_API_KEY");
+            var openAiModel = model ?? OpenAiBookExtractor.DefaultModel;
+            return new OpenAiBookExtractor(new ChatClient(openAiModel, openAiKey), openAiModel,
+                loggerFactory.CreateLogger<OpenAiBookExtractor>());
+        case "heuristic":
+            return new HeuristicBookExtractor();
+        default:
+            throw new ArgumentException($"Unknown extractor '{name}'. Use heuristic, claude, openai or auto.");
     }
-    return new HeuristicBookExtractor();
 }
 
 static DateTimeOffset? ParseDate(string? s) =>

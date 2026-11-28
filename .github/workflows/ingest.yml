@@ -25,6 +25,16 @@ on:
         description: 'Minutes of pipeline work before stopping cleanly; the next run continues'
         required: false
         default: '150'
+      extractor:
+        description: 'Book extractor. auto = claude if ANTHROPIC_API_KEY is set, else openai if OPENAI_API_KEY is set, else heuristic'
+        required: false
+        type: choice
+        options: [auto, openai, claude, heuristic]
+        default: auto
+      model:
+        description: 'Model for the claude/openai extractor (empty = default: gpt-6-luna / claude-opus-5-5)'
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -98,16 +108,22 @@ jobs:
 
       # --time-limit makes the pipeline stop cleanly (exit 0) and keep finished work, so a big
       # backfill is uploaded in parts instead of being killed by the job timeout.
-      # With the ANTHROPIC_API_KEY secret set, book extraction uses Claude instead of the heuristics.
+      # With an OPENAI_API_KEY or ANTHROPIC_API_KEY secret, books are extracted by a language model
+      # instead of the heuristics, and posts the heuristics handled earlier are upgraded too.
+      # A rejected key fails this step (exit 2), so nothing is uploaded.
       - name: Run pipeline
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          EXTRACTOR: ${{ inputs.extractor || 'auto' }}
+          MODEL: ${{ inputs.model }}
           AFTER: ${{ inputs.after }}
           MAX_POSTS: ${{ inputs.max_posts }}
           MIN_COMMENTS: ${{ inputs.min_comments || '25' }}
           TIME_LIMIT: ${{ inputs.time_limit || '150' }}
         run: |
-          args=(run --data app-data --min-comments "$MIN_COMMENTS" --time-limit "$TIME_LIMIT" --concurrency 4)
+          args=(run --data app-data --min-comments "$MIN_COMMENTS" --time-limit "$TIME_LIMIT" --concurrency 4 --extractor "$EXTRACTOR")
+          [ -n "$MODEL" ] && args+=(--model "$MODEL")
           [ -n "$AFTER" ] && args+=(--after "$AFTER")
           [ -n "$MAX_POSTS" ] && args+=(--max-posts "$MAX_POSTS")
           dotnet run --no-build -c Release --project backend/src/VibeShelf.Ingest -- "${args[@]}"
@@ -121,6 +137,7 @@ jobs:
               select 'posts', count(*) from Posts union all
               select 'posts with books', count(distinct PostId) from Recommendations union all
               select 'posts waiting for extraction', count(*) from Posts where ExtractedAt is null union all
+              select 'extracted with ' || coalesce(ExtractedWith, '-'), count(*) from Posts where ExtractedAt is not null group by ExtractedWith union all
               select 'books', count(distinct BookId) from Recommendations union all
               select 'recommendations', count(*) from Recommendations;"
             echo "new images: $(find app-data/images -type f 2>/dev/null | wc -l)"

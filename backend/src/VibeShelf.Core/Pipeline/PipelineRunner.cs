@@ -271,8 +271,13 @@ public class PipelineRunner(
         await using (var db = dbFactory())
         {
             cache = await BookLookupCache.LoadAsync(db, ct);
+            // A language-model extractor also upgrades posts the heuristics handled earlier
+            // (never the other way round), so adding an API key improves the existing archive.
+            var upgradeHeuristic = extractor is not HeuristicBookExtractor;
+            var heuristicName = new HeuristicBookExtractor().Name;
             postIds = await db.Posts
-                .Where(p => p.CommentsFetchedAt != null && (force || p.ExtractedAt == null))
+                .Where(p => p.CommentsFetchedAt != null &&
+                            (force || p.ExtractedAt == null || upgradeHeuristic && p.ExtractedWith == heuristicName))
                 .OrderByDescending(p => p.Score).Select(p => p.Id).ToListAsync(ct);
         }
         var resolver = new BookResolver(openLibrary, cache, maxConcurrency: lookupConcurrency);
@@ -300,6 +305,14 @@ public class PipelineRunner(
                         // The resolver's throttle bounds Open Library traffic across all posts.
                         var lookups = await Task.WhenAll(candidates.Select(async c => (Candidate: c, Book: await resolver.ResolveAsync(c, token))));
                         resolved = lookups.Where(x => x.Book is not null).Select(x => (x.Candidate, Book: x.Book!)).ToList();
+                    }
+                    // A rejected key or exhausted account fails every post alike: stop instead of
+                    // "succeeding" with nothing extracted.
+                    catch (Exception ex) when (IsAccountError(ex))
+                    {
+                        logger.LogCritical("{Extractor} rejected the request ({Error}); check the API key and account. Stopping.",
+                            extractor.Name, ex.Message);
+                        throw;
                     }
                     // HttpClient timeouts surface as TaskCanceledException; only a real cancellation stops the run.
                     catch (Exception ex) when (!token.IsCancellationRequested)
@@ -356,6 +369,17 @@ public class PipelineRunner(
         logger.LogInformation("Extract: {Total} recommendations across {Count} posts", total, postIds.Count);
         return total;
     }
+
+    /// <summary>Errors that no retry will fix: bad or revoked API key, no permission, no credit left.</summary>
+    public static bool IsAccountError(Exception ex) => ex switch
+    {
+        Anthropic.Exceptions.AnthropicUnauthorizedException
+            or Anthropic.Exceptions.AnthropicForbiddenException
+            or Anthropic.Exceptions.AnthropicPaymentRequiredException => true,
+        System.ClientModel.ClientResultException { Status: 401 or 403 } => true,
+        System.ClientModel.ClientResultException { Status: 429 } e => e.Message.Contains("insufficient_quota"),
+        _ => false,
+    };
 
     private static async Task<Book> UpsertBookAsync(VibeShelfDb db, ResolvedBook rb, CancellationToken ct)
     {

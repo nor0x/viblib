@@ -12,7 +12,13 @@
 	let expanded = $state<Record<number, boolean>>({});
 
 	const image = $derived(post.images[selected] ?? post.images[0]);
-	const usedClaude = $derived(post.extractedWith?.startsWith('claude') ?? false);
+	// extractedWith is "heuristic", "claude:<model>" or "openai:<model>".
+	const extractedBy = $derived.by(() => {
+		const [kind, model] = (post.extractedWith ?? 'heuristic').split(':');
+		if (kind === 'claude') return `by Claude (${model})`;
+		if (kind === 'openai') return `by OpenAI ${model}`;
+		return 'with text heuristics';
+	});
 
 	function onKey(e: KeyboardEvent) {
 		if (!lightbox) return;
@@ -62,7 +68,7 @@
 		</h2>
 		<p class="how muted">
 			Ranked by how many readers suggested each one, weighted by their comments' upvotes. Extracted
-			{usedClaude ? 'by Claude' : 'with text heuristics'} and matched to Open Library.
+			{extractedBy} and matched to Open Library.
 		</p>
 
 		{#if post.books.length === 0}

@@ -71,11 +71,21 @@ Comments are casual ("Firestarter.", "*The Snow Child* by Eowyn Ivey hits some o
 
   Phrases made only of conversational words ("Me too!", "This def fits") are dropped first. The UI
   labels matches below 0.7 as "loose match".
-- **`claude`** (when `ANTHROPIC_API_KEY` is set; `--extractor auto` picks it automatically). It
-  sends each whole thread to Claude (`claude-opus-5-5` by default, `--model` to change) and asks for
-  structured JSON output. This catches what heuristics miss, like "evelyn hugo is so dark green" →
-  *The Seven Husbands of Evelyn Hugo*. Open Library then only adds covers and canonical names.
-  Server-side refusal fallback is enabled.
+- **`claude`** / **`openai`** (language models). Each thread goes to the model in one request, which
+  returns structured JSON (shared prompt and schema in `LlmExtraction`). This catches what heuristics
+  miss, like "evelyn hugo is so dark green" → *The Seven Husbands of Evelyn Hugo*. Open Library then
+  only adds covers and canonical names.
+  - `claude` needs `ANTHROPIC_API_KEY`; default model `claude-opus-5-5`, with server-side refusal
+    fallback.
+  - `openai` needs `OPENAI_API_KEY`; default model `gpt-6-luna` (OpenAI's model for high-volume
+    tasks), via Chat Completions with a strict JSON schema. It uses only the SDK's stable API, so
+    the model runs at its default reasoning effort.
+
+  `--extractor auto` (the default) picks Claude, then OpenAI, then the heuristics, depending on which
+  keys are set. `--model` overrides the model. When a language model runs, it also re-extracts posts
+  the heuristics handled earlier, so adding a key upgrades the existing archive (most upvoted
+  first). A rejected key or exhausted quota stops the run with exit code 2 instead of silently
+  extracting nothing.
 
 Open Library lookups are cached in the `BookLookups` table, so re-running extraction (`extract --force`)
 only queries new titles. Open Library search is slow (about 2–3 s per query), so the first
@@ -104,7 +114,7 @@ Configure in the repository settings:
 |---|---|---|
 | secret | `MONSTERASP_HOST`, `MONSTERASP_USERNAME`, `MONSTERASP_PASSWORD` | SFTP login. Until these exist, pushes only build and test, and the ingest is skipped. |
 | variable | `MONSTERASP_URL` | site URL, enables the smoke tests |
-| secret (optional) | `ANTHROPIC_API_KEY` | use Claude for book extraction in the ingest |
+| secret (optional) | `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` | use a language model for book extraction in the ingest (Claude wins if both are set; the manual **Ingest** run has an `extractor` input to choose) |
 
 For the first fill, run **Ingest** manually with `after` set to a past date (for example `2026-06-01`).
 Each run uploads what it finished within its time limit, so re-run it (or let the schedule
