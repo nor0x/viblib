@@ -66,10 +66,10 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
 
@@ -86,7 +86,7 @@ jobs:
             || echo "::notice::No database on the server yet, starting a new one."
 
       - name: Keep database backup
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: vibeshelf-db-before-ingest-${{ github.run_number }}
           path: app-data/vibeshelf.db
@@ -129,7 +129,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Hand result to publish job
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: app-data
           path: app-data
@@ -147,10 +147,10 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Download pipeline result
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: app-data
           path: app-data
