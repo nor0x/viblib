@@ -1,0 +1,132 @@
+# Vibe Shelf
+
+An archive of [r/BooksThatFeelLikeThis](https://www.reddit.com/r/BooksThatFeelLikeThis/): people post
+images with a mood, and commenters suggest books that feel like it. A .NET pipeline collects the
+images and book recommendations into SQLite, and a Svelte app lets you browse them by vibe or by book.
+
+```
+frontend/   SvelteKit + TypeScript single-page app
+backend/
+  src/VibeShelf.Core     data model (EF Core + SQLite), sources, extraction, pipeline
+  src/VibeShelf.Ingest   CLI that runs the pipeline
+  src/VibeShelf.Api      ASP.NET Core minimal API (also serves images, covers and the built frontend)
+  tests/VibeShelf.Tests  xUnit tests for extraction and matching
+data/       created on first run: vibeshelf.db, images/, covers/
+```
+
+## Running it
+
+Requirements: .NET 10 SDK, Node 22+.
+
+```bash
+# 1. Fill the database (posts from the last 30 days by default, see --help)
+dotnet run --project backend/src/VibeShelf.Ingest -- run --after 2026-06-01 --min-comments 25 --max-posts 300
+
+# 2. API on http://localhost:5087
+dotnet run --project backend/src/VibeShelf.Api
+
+# 3. Frontend dev server on http://localhost:5173 (proxies /api, /images, /covers to the API)
+cd frontend && npm install && npm run dev
+```
+
+For a single deployable, run `npm run build:api` in `frontend/`. That copies the static build into
+the API's `wwwroot`, and the API then serves the app with an SPA fallback.
+
+## The pipeline
+
+`VibeShelf.Ingest <command>`. Every stage only picks up unfinished work, so you can stop it with
+Ctrl+C, re-run it, or schedule `run` from cron.
+
+| Stage      | What it does |
+|------------|--------------|
+| `sync`     | Pages through the subreddit's posts and keeps image posts (galleries and single images) that aren't removed and have at least `--min-comments` comments. Re-syncing refreshes scores. |
+| `comments` | Fetches each post's full comment tree. Posts under a week old are re-fetched every 12h while their threads are still growing. |
+| `images`   | Downloads every image (Reddit's ≤1080px preview when available) to `data/images`, so the archive survives deleted posts. |
+| `extract`  | Finds book mentions in comments and matches them to Open Library works (see below). |
+| `covers`   | Caches Open Library covers for recommended books in `data/covers`. |
+| `run`      | All of the above, in order. |
+
+**Data source.** Reddit's JSON API returns 403 to unauthenticated server traffic, so posts and
+comments come from the [Arctic Shift](https://github.com/ArthurHeitmann/arctic_shift) Reddit
+archive, which mirrors posts, comments and gallery metadata with no key. Everything source-specific
+lives in `ArcticShiftClient`. To switch to Reddit's OAuth API later, replace that class.
+
+### Finding books in comments
+
+Comments are casual ("Firestarter.", "*The Snow Child* by Eowyn Ivey hits some of these",
+"tangerine by christine mangan"). There are two extractors:
+
+- **`heuristic`** (default, free). `HeuristicCandidateExtractor` deliberately over-generates
+  candidates: "Title by Author" and "Title – Author", *emphasized* and "quoted" titles, short lines
+  and lists in direct replies, and Title Case runs inside sentences. `BookResolver` then searches
+  Open Library for each candidate. The weaker the evidence, the closer and more popular the match
+  has to be:
+
+  | Evidence             | Title similarity | Also requires              | Confidence |
+  |----------------------|------------------|----------------------------|------------|
+  | Title by Author      | ≥ 0.80           | author surname matches     | 0.90       |
+  | *emphasis* / "quote" | ≥ 0.90           | ≥ 15 reading-log entries   | 0.75       |
+  | short line / list    | ≥ 0.92           | ≥ 25 reading-log entries   | 0.65       |
+  | Title Case run       | ≥ 0.95           | ≥ 50 reading-log entries   | 0.55       |
+
+  Phrases made only of conversational words ("Me too!", "This def fits") are dropped first. The UI
+  labels matches below 0.7 as "loose match".
+- **`claude`** (when `ANTHROPIC_API_KEY` is set; `--extractor auto` picks it automatically). It
+  sends each whole thread to Claude (`claude-opus-5-5` by default, `--model` to change) and asks for
+  structured JSON output. This catches what heuristics miss, like "evelyn hugo is so dark green" →
+  *The Seven Husbands of Evelyn Hugo*. Open Library then only adds covers and canonical names.
+  Server-side refusal fallback is enabled.
+
+Open Library lookups are cached in the `BookLookups` table, so re-running extraction (`extract --force`)
+only queries new titles. Open Library search is slow (about 2–3 s per query), so the first
+extraction over a few hundred busy threads takes a while. Lookups run 6 at a time.
+
+## Deploying to MonsterASP
+
+Two GitHub Actions workflows, sharing `.github/scripts/sftp.sh`:
+
+- **`deploy.yml`** runs on every push to `main`. It tests the backend, type-checks and builds the
+  frontend, and publishes a self-contained **win-x86** build (the MonsterASP app pool is 32-bit).
+  Then it takes the site offline with `app_offline.htm`, backs up the database as a workflow
+  artifact, mirrors the release to `/wwwroot` over SFTP (never touching `App_Data/`), and brings the
+  site back up. The app applies any new EF Core migrations on startup.
+- **`ingest.yml`** runs daily (and on demand, with inputs for backfilling). MonsterASP can't run
+  background jobs, so the pipeline runs on GitHub. It downloads the live `vibeshelf.db`, ingests new
+  posts, comments, images, books and covers, and stops cleanly after `time_limit` minutes. A second
+  job holding the same `deploy` lock uploads the new images and covers first, then briefly takes
+  the site offline to swap in the database.
+
+On the server everything lives in `/wwwroot/App_Data` (`DataDirectory` in `appsettings.Production.json`).
+
+Configure in the repository settings:
+
+| Kind | Name | |
+|---|---|---|
+| secret | `MONSTERASP_HOST`, `MONSTERASP_USERNAME`, `MONSTERASP_PASSWORD` | SFTP login. Until these exist, pushes only build and test, and the ingest is skipped. |
+| variable | `MONSTERASP_URL` | site URL, enables the smoke tests |
+| secret (optional) | `ANTHROPIC_API_KEY` | use Claude for book extraction in the ingest |
+
+For the first fill, run **Ingest** manually with `after` set to a past date (for example `2026-06-01`).
+Each run uploads what it finished within its time limit, so re-run it (or let the schedule
+continue) until the summary shows no posts waiting for extraction.
+
+## API
+
+| Endpoint | |
+|---|---|
+| `GET /api/stats` | counts |
+| `GET /api/flairs` | post flairs with counts |
+| `GET /api/posts?q=&flair=&sort=top\|books\|discussed\|new&page=` | vibe grid |
+| `GET /api/posts/{id}` | images and ranked books, with the comments that mention them |
+| `GET /api/posts/random` | a random post that has recommendations |
+| `GET /api/books?q=&sort=popular\|mentions\|title&page=` | books by number of vibes |
+| `GET /api/books/{id}` | a book and every vibe it was recommended for |
+
+Books in a post are ranked by votes: each mentioning comment counts once, plus its upvotes.
+
+## Tests
+
+```bash
+dotnet test backend/tests/VibeShelf.Tests
+cd frontend && npm run check
+```

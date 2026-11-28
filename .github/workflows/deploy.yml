@@ -1,0 +1,173 @@
+name: Deploy to MonsterASP
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DOTNET_NOLOGO: 1
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      can-deploy: ${{ steps.secrets.outputs.configured }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      # Fail before touching the site if the code is broken.
+      - name: Test backend
+        run: dotnet test backend/tests/VibeShelf.Tests/VibeShelf.Tests.csproj
+
+      # build:api copies the static SvelteKit build into the API's wwwroot, so `dotnet publish` picks it up.
+      - name: Build web app
+        run: |
+          npm ci --prefix frontend
+          npm run check --prefix frontend
+          npm run build:api --prefix frontend
+
+      - name: Publish API
+        # Self-contained, so it runs whether or not the host has the .NET 10 runtime installed.
+        # win-x86: the MonsterASP app pool is 32-bit, and a 64-bit build fails with HTTP 500.32.
+        run: dotnet publish backend/src/VibeShelf.Api/VibeShelf.Api.csproj -c Release -r win-x86 --self-contained true -o release_folder
+
+      - name: Check release contents
+        run: |
+          test -f release_folder/wwwroot/index.html
+          test -f release_folder/web.config
+          test -f release_folder/VibeShelf.Api.exe
+          test -f release_folder/e_sqlite3.dll
+          # Points the app at App_Data for the database, images and covers.
+          grep -q '"DataDirectory": "App_Data"' release_folder/appsettings.Production.json
+
+      - name: Upload release
+        uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: release_folder
+          retention-days: 7
+
+      # Until the MonsterASP secrets exist, every push still builds and tests, but nothing is deployed.
+      - name: Check deployment secrets
+        id: secrets
+        env:
+          MONSTERASP_HOST: ${{ secrets.MONSTERASP_HOST }}
+        run: |
+          if [ -n "$MONSTERASP_HOST" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::MONSTERASP_HOST, MONSTERASP_USERNAME and MONSTERASP_PASSWORD secrets are not set, skipping the deploy."
+          fi
+
+  deploy:
+    needs: build
+    if: needs.build.outputs.can-deploy == 'true'
+    runs-on: ubuntu-latest
+    # Never run two deploys (or a deploy and a data upload from ingest.yml) against the site at once.
+    concurrency:
+      group: deploy
+      cancel-in-progress: false
+    env:
+      MONSTERASP_HOST: ${{ secrets.MONSTERASP_HOST }}
+      MONSTERASP_USERNAME: ${{ secrets.MONSTERASP_USERNAME }}
+      LFTP_PASSWORD: ${{ secrets.MONSTERASP_PASSWORD }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download release
+        uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: release_folder
+
+      - name: Install SFTP client
+        run: sudo apt-get update && sudo apt-get install --yes lftp
+
+      - name: Take application offline
+        run: |
+          printf '%s\n' '<!doctype html><title>Vibe Shelf</title><h1>Vibe Shelf is updating, back in a minute</h1>' > app_offline.htm
+          bash .github/scripts/sftp.sh 'put app_offline.htm -o /wwwroot/app_offline.htm'
+
+      - name: Wait for IIS to release deployment files
+        run: sleep 15
+
+      # The app is stopped now, so the SQLite file is consistent. Nothing there yet on the first deploy.
+      # Only the database: images and covers in App_Data are large and are never touched by a deploy.
+      - name: Download database backup
+        run: |
+          mkdir -p db-backup
+          bash .github/scripts/sftp.sh 'get /wwwroot/App_Data/vibeshelf.db -o db-backup/vibeshelf.db' \
+            || echo "::notice::No database on the server yet, nothing to back up."
+
+      - name: Keep database backup
+        uses: actions/upload-artifact@v4
+        with:
+          name: vibeshelf-db-deploy-${{ github.run_number }}
+          path: db-backup
+          retention-days: 90
+          if-no-files-found: ignore
+
+      # No --delete: App_Data (database, images, covers) on the server is never touched.
+      # The app applies new EF Core migrations to the database when it starts.
+      - name: Deploy via SFTP (MonsterASP)
+        run: bash .github/scripts/sftp.sh 'mirror --reverse --no-perms --overwrite --transfer-all --exclude App_Data/ --verbose=1 release_folder /wwwroot'
+
+      - name: Bring application online
+        if: always()
+        run: bash .github/scripts/sftp.sh 'rm -f /wwwroot/app_offline.htm'
+
+      # /api/stats queries every table, so a JSON answer proves the app started and the
+      # migrations ran. The counts may be zero until the "Ingest" workflow has run once.
+      - name: Smoke test API
+        if: vars.MONSTERASP_URL != ''
+        env:
+          SITE_URL: ${{ vars.MONSTERASP_URL }}
+        run: |
+          for attempt in 1 2 3 4 5 6; do
+            body=$(curl -s --fail "${SITE_URL%/}/api/stats" || true)
+            posts=$(echo "$body" | jq -r '.posts // empty' 2>/dev/null || true)
+            echo "Attempt $attempt: posts=${posts:-<no answer>}"
+            [ -n "$posts" ] && exit 0
+            sleep 10
+          done
+          echo "::error::Expected ${SITE_URL%/}/api/stats to return JSON"
+          exit 1
+
+      # The SPA fallback answers any path with index.html, so check that the entry script
+      # index.html imports really comes back as JavaScript.
+      - name: Smoke test web app
+        if: vars.MONSTERASP_URL != ''
+        env:
+          SITE_URL: ${{ vars.MONSTERASP_URL }}
+        run: |
+          script=$(curl -s --fail "${SITE_URL%/}/" | grep -o '/_app/immutable/entry/start\.[^"]*\.js' | head -n1)
+          [ -n "$script" ] || { echo "::error::No SvelteKit entry script found in index.html"; exit 1; }
+          type=$(curl -s --fail -o /dev/null -w '%{content_type}' "${SITE_URL%/}$script")
+          echo "$script -> $type"
+          case "$type" in
+            *javascript*) ;;
+            *) echo "::error::Expected $script to be served as JavaScript, got '$type'"; exit 1 ;;
+          esac

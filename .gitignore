@@ -1,0 +1,12 @@
+# data produced by the ingest pipeline
+/data/
+
+# .NET
+bin/
+obj/
+backend/src/VibeShelf.Api/wwwroot/
+
+# frontend
+frontend/node_modules/
+frontend/.svelte-kit/
+frontend/build/

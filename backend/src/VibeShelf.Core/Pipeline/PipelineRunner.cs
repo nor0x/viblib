@@ -1,0 +1,380 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using VibeShelf.Core.Data;
+using VibeShelf.Core.Extraction;
+using VibeShelf.Core.Sources;
+
+namespace VibeShelf.Core.Pipeline;
+
+public record SyncOptions(string Subreddit, DateTimeOffset After, DateTimeOffset Before, int MinComments, int? MaxPosts);
+
+/// <summary>
+/// The ingestion pipeline. Each stage is idempotent and only picks up work that is still
+/// pending, so stages can be run separately, re-run after a crash, or scheduled.
+/// </summary>
+public class PipelineRunner(
+    Func<VibeShelfDb> dbFactory,
+    ArcticShiftClient arcticShift,
+    HttpClient imageHttp,
+    OpenLibraryClient openLibrary,
+    DataPaths paths,
+    ILogger<PipelineRunner> logger)
+{
+    /// <summary>Stage 1: upsert image posts (and refresh scores of known ones).</summary>
+    public async Task<int> SyncPostsAsync(SyncOptions options, CancellationToken ct)
+    {
+        await using var db = dbFactory();
+        int added = 0, updated = 0, skipped = 0;
+        var batch = new List<SourcePost>();
+
+        async Task FlushAsync()
+        {
+            var ids = batch.Select(p => p.Id).ToList();
+            var existing = await db.Posts.Include(p => p.Images).Where(p => ids.Contains(p.Id)).ToDictionaryAsync(p => p.Id, ct);
+            foreach (var sp in batch)
+            {
+                if (existing.TryGetValue(sp.Id, out var post))
+                {
+                    post.Score = sp.Score;
+                    post.NumComments = sp.NumComments;
+                    post.Flair = sp.Flair;
+                    updated++;
+                    continue;
+                }
+                db.Posts.Add(new Post
+                {
+                    Id = sp.Id,
+                    Title = sp.Title,
+                    Author = sp.Author,
+                    Flair = sp.Flair,
+                    SelfText = sp.SelfText,
+                    Score = sp.Score,
+                    NumComments = sp.NumComments,
+                    Over18 = sp.Over18,
+                    CreatedUtc = sp.CreatedUtc,
+                    Permalink = sp.Permalink,
+                    IngestedAt = DateTimeOffset.UtcNow,
+                    Images = sp.Images.Select((img, i) => new PostImage
+                    {
+                        PostId = sp.Id,
+                        Position = i,
+                        MediaId = img.MediaId,
+                        SourceUrl = img.SourceUrl,
+                        PreviewUrl = img.PreviewUrl,
+                        Width = img.Width,
+                        Height = img.Height,
+                        Caption = img.Caption,
+                    }).ToList(),
+                });
+                added++;
+            }
+            await db.SaveChangesAsync(ct);
+            db.ChangeTracker.Clear();
+            batch.Clear();
+        }
+
+        await foreach (var sp in arcticShift.GetPostsAsync(options.Subreddit, options.After, options.Before, ct))
+        {
+            if (sp.IsRemoved || sp.Images.Count == 0 || sp.NumComments < options.MinComments)
+            {
+                skipped++;
+                continue;
+            }
+            batch.Add(sp);
+            if (batch.Count >= 100) await FlushAsync();
+            if (options.MaxPosts is { } max && added + updated + batch.Count >= max) break;
+        }
+        if (batch.Count > 0) await FlushAsync();
+
+        logger.LogInformation("Posts: {Added} added, {Updated} refreshed, {Skipped} skipped (no images, removed or too few comments)",
+            added, updated, skipped);
+        return added;
+    }
+
+    /// <summary>
+    /// Stage 2: fetch comment trees for posts that don't have them yet. Threads keep growing for
+    /// a few days, so posts younger than a week are re-fetched when the last fetch is 12h old.
+    /// </summary>
+    public async Task<int> FetchCommentsAsync(bool refresh, CancellationToken ct)
+    {
+        var weekAgo = DateTimeOffset.UtcNow.AddDays(-7);
+        var stale = DateTimeOffset.UtcNow.AddHours(-12);
+        List<string> postIds;
+        await using (var db = dbFactory())
+        {
+            postIds = await db.Posts.Where(p => refresh || p.CommentsFetchedAt == null ||
+                                                p.CreatedUtc > weekAgo && p.CommentsFetchedAt < stale)
+                .OrderByDescending(p => p.Score).Select(p => p.Id).ToListAsync(ct);
+        }
+
+        var total = 0;
+        var done = 0;
+        foreach (var postId in postIds)
+        {
+            var comments = await arcticShift.GetCommentsAsync(postId, ct);
+            await using var db = dbFactory();
+            var known = await db.Comments.Where(c => c.PostId == postId).ToDictionaryAsync(c => c.Id, ct);
+            foreach (var sc in comments)
+            {
+                if (sc.Author == "AutoModerator") continue;
+                if (known.TryGetValue(sc.Id, out var existing))
+                {
+                    existing.Score = sc.Score;
+                    if (sc.Body is not ("[deleted]" or "[removed]")) existing.Body = sc.Body;
+                    continue;
+                }
+                db.Comments.Add(new Comment
+                {
+                    Id = sc.Id,
+                    PostId = postId,
+                    ParentId = sc.ParentId,
+                    Author = sc.Author,
+                    Body = sc.Body,
+                    Score = sc.Score,
+                    CreatedUtc = sc.CreatedUtc,
+                });
+                total++;
+            }
+            var post = await db.Posts.FirstAsync(p => p.Id == postId, ct);
+            post.CommentsFetchedAt = DateTimeOffset.UtcNow;
+            // New comments invalidate earlier extraction results.
+            if (comments.Count > known.Count) post.ExtractedAt = null;
+            await db.SaveChangesAsync(ct);
+
+            if (++done % 25 == 0) logger.LogInformation("Comments: {Done}/{Count} posts", done, postIds.Count);
+        }
+        logger.LogInformation("Comments: {Total} new comments across {Count} posts", total, postIds.Count);
+        return total;
+    }
+
+    /// <summary>Stage 3: download images so the archive survives deleted Reddit posts.</summary>
+    public async Task<int> DownloadImagesAsync(int concurrency, CancellationToken ct)
+    {
+        var imageDirectory = paths.Images;
+        Directory.CreateDirectory(imageDirectory);
+        List<PostImage> pending;
+        await using (var db = dbFactory())
+        {
+            pending = await db.PostImages.Where(i => i.LocalFile == null && i.DownloadError == null).ToListAsync(ct);
+        }
+
+        var ok = 0;
+        try
+        {
+            await Parallel.ForEachAsync(pending, new ParallelOptions { MaxDegreeOfParallelism = concurrency, CancellationToken = ct },
+                async (img, token) =>
+                {
+                    try
+                    {
+                        var url = img.PreviewUrl ?? img.SourceUrl;
+                        using var response = await imageHttp.GetAsync(url, token);
+                        response.EnsureSuccessStatusCode();
+                        var ext = response.Content.Headers.ContentType?.MediaType switch
+                        {
+                            "image/png" => ".png",
+                            "image/gif" => ".gif",
+                            "image/webp" => ".webp",
+                            _ => ".jpg",
+                        };
+                        var file = $"{img.PostId}-{img.Position}{ext}";
+                        await using (var fs = File.Create(Path.Combine(imageDirectory, file)))
+                            await response.Content.CopyToAsync(fs, token);
+                        img.LocalFile = file;
+                        img.DownloadedAt = DateTimeOffset.UtcNow;
+                        Interlocked.Increment(ref ok);
+                    }
+                    catch (HttpRequestException ex)
+                    {
+                        img.DownloadError = ex.StatusCode is { } s ? $"HTTP {(int)s}" : ex.Message;
+                        logger.LogWarning("Image {Url} failed: {Error}", img.SourceUrl, img.DownloadError);
+                    }
+                    catch (TaskCanceledException) when (!token.IsCancellationRequested)
+                    {
+                        // Timeout: leave it pending for the next run.
+                        logger.LogWarning("Image {Url} timed out", img.SourceUrl);
+                    }
+                });
+        }
+        finally
+        {
+            // Record downloaded files even when the run is cancelled.
+            await using var db = dbFactory();
+            db.PostImages.UpdateRange(pending.Where(i => i.LocalFile != null || i.DownloadError != null));
+            await db.SaveChangesAsync(CancellationToken.None);
+        }
+        logger.LogInformation("Images: {Ok}/{Count} downloaded", ok, pending.Count);
+        return ok;
+    }
+
+    /// <summary>
+    /// Stage 5: cache Open Library covers locally. covers.openlibrary.org redirects to
+    /// archive.org, which is often slow; serving our own copy keeps the shelf snappy.
+    /// </summary>
+    public async Task<int> DownloadCoversAsync(int concurrency, CancellationToken ct)
+    {
+        Directory.CreateDirectory(paths.Covers);
+        List<long> pending;
+        await using (var db = dbFactory())
+        {
+            // Tracked in the database rather than by file, so a fresh machine (CI) with only the
+            // database doesn't download every cover again.
+            pending = await db.Books.Where(b => b.CoverId != null && b.CoverCachedAt == null && b.Recommendations.Any())
+                .Select(b => b.CoverId!.Value).Distinct().ToListAsync(ct);
+        }
+
+        var cached = new System.Collections.Concurrent.ConcurrentBag<long>();
+        var ok = 0;
+        try
+        {
+            await Parallel.ForEachAsync(pending, new ParallelOptions { MaxDegreeOfParallelism = concurrency, CancellationToken = ct },
+                async (coverId, token) =>
+                {
+                    try
+                    {
+                        var target = Path.Combine(paths.Covers, DataPaths.CoverFile(coverId));
+                        if (File.Exists(target))
+                        {
+                            cached.Add(coverId);
+                            return;
+                        }
+                        var bytes = await imageHttp.GetByteArrayAsync($"https://covers.openlibrary.org/b/id/{coverId}-M.jpg", token);
+                        // Open Library answers unknown ids with a tiny placeholder; keep only real covers.
+                        if (bytes.Length < 1000) return;
+                        await File.WriteAllBytesAsync(target + ".tmp", bytes, token);
+                        File.Move(target + ".tmp", target, overwrite: true);
+                        cached.Add(coverId);
+                        if (Interlocked.Increment(ref ok) % 100 == 0) logger.LogInformation("Covers: {Ok}/{Count}", ok, pending.Count);
+                    }
+                    catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !token.IsCancellationRequested)
+                    {
+                        logger.LogWarning("Cover {CoverId} failed: {Error}", coverId, ex.Message);
+                    }
+                });
+        }
+        finally
+        {
+            // Record progress even when the run is cancelled.
+            await using var db = dbFactory();
+            var ids = cached.ToHashSet();
+            await db.Books.Where(b => b.CoverId != null && ids.Contains(b.CoverId.Value))
+                .ExecuteUpdateAsync(u => u.SetProperty(b => b.CoverCachedAt, DateTimeOffset.UtcNow), CancellationToken.None);
+        }
+        logger.LogInformation("Covers: {Ok}/{Count} downloaded", ok, pending.Count);
+        return ok;
+    }
+
+    /// <summary>Stage 4: extract book mentions from comments and resolve them to catalog books.</summary>
+    public async Task<int> ExtractBooksAsync(IBookExtractor extractor, bool force, int concurrency, CancellationToken ct, int lookupConcurrency = 6)
+    {
+        BookLookupCache cache;
+        List<string> postIds;
+        await using (var db = dbFactory())
+        {
+            cache = await BookLookupCache.LoadAsync(db, ct);
+            postIds = await db.Posts
+                .Where(p => p.CommentsFetchedAt != null && (force || p.ExtractedAt == null))
+                .OrderByDescending(p => p.Score).Select(p => p.Id).ToListAsync(ct);
+        }
+        var resolver = new BookResolver(openLibrary, cache, maxConcurrency: lookupConcurrency);
+        var bookLock = new SemaphoreSlim(1);
+        var total = 0;
+        var done = 0;
+
+        try
+        {
+            await Parallel.ForEachAsync(postIds, new ParallelOptions { MaxDegreeOfParallelism = concurrency, CancellationToken = ct },
+                async (postId, token) =>
+                {
+                    Post post;
+                    List<Comment> comments;
+                    await using (var db = dbFactory())
+                    {
+                        post = await db.Posts.AsNoTracking().FirstAsync(p => p.Id == postId, token);
+                        comments = await db.Comments.AsNoTracking().Where(c => c.PostId == postId).ToListAsync(token);
+                    }
+
+                    List<(BookCandidate Candidate, ResolvedBook Book)> resolved;
+                    try
+                    {
+                        var candidates = await extractor.ExtractAsync(post, comments, token);
+                        // The resolver's throttle bounds Open Library traffic across all posts.
+                        var lookups = await Task.WhenAll(candidates.Select(async c => (Candidate: c, Book: await resolver.ResolveAsync(c, token))));
+                        resolved = lookups.Where(x => x.Book is not null).Select(x => (x.Candidate, Book: x.Book!)).ToList();
+                    }
+                    // HttpClient timeouts surface as TaskCanceledException; only a real cancellation stops the run.
+                    catch (Exception ex) when (!token.IsCancellationRequested)
+                    {
+                        logger.LogError("Extraction failed for post {PostId}, will retry next run: {Error}", postId, ex.Message);
+                        return;
+                    }
+
+                    // Book rows are shared across posts; serialize writes to avoid duplicate inserts.
+                    await bookLock.WaitAsync(token);
+                    try
+                    {
+                        await using var db = dbFactory();
+                        await db.Recommendations.Where(r => r.PostId == postId).ExecuteDeleteAsync(token);
+                        var seen = new HashSet<(int, string)>();
+                        foreach (var (c, rb) in resolved)
+                        {
+                            var book = await UpsertBookAsync(db, rb, token);
+                            if (!seen.Add((book.Id, c.CommentId))) continue;
+                            db.Recommendations.Add(new Recommendation
+                            {
+                                PostId = postId,
+                                BookId = book.Id,
+                                CommentId = c.CommentId,
+                                MentionText = c.MentionText.Length > 300 ? c.MentionText[..300] : c.MentionText,
+                                Confidence = rb.Confidence,
+                                Extractor = c.Kind == MentionKind.Llm ? extractor.Name : $"{extractor.Name}:{c.Kind}",
+                            });
+                        }
+                        var tracked = await db.Posts.FirstAsync(p => p.Id == postId, token);
+                        tracked.ExtractedAt = DateTimeOffset.UtcNow;
+                        tracked.ExtractedWith = extractor.Name;
+                        await db.SaveChangesAsync(token);
+                        Interlocked.Add(ref total, seen.Count);
+                        var n = Interlocked.Increment(ref done);
+                        if (n % 10 == 0 || n == 1)
+                        {
+                            await cache.FlushAsync(db, token);
+                            logger.LogInformation("Extract: {Done}/{Count} posts, {Total} recommendations", n, postIds.Count, total);
+                        }
+                    }
+                    finally
+                    {
+                        bookLock.Release();
+                    }
+                });
+        }
+        finally
+        {
+            // Keep paid-for lookups even when the run is cancelled.
+            await using var db = dbFactory();
+            await cache.FlushAsync(db, CancellationToken.None);
+        }
+        logger.LogInformation("Extract: {Total} recommendations across {Count} posts", total, postIds.Count);
+        return total;
+    }
+
+    private static async Task<Book> UpsertBookAsync(VibeShelfDb db, ResolvedBook rb, CancellationToken ct)
+    {
+        var key = rb.OpenLibraryKey is not null ? $"ol:{rb.OpenLibraryKey}" : TextNormalizer.BookKey(rb.Title, rb.Author);
+        var book = db.Books.Local.FirstOrDefault(b => b.NormalizedKey == key)
+                   ?? await db.Books.FirstOrDefaultAsync(b => b.NormalizedKey == key, ct);
+        if (book is not null) return book;
+
+        book = new Book
+        {
+            Title = rb.Title,
+            Author = rb.Author,
+            NormalizedKey = key,
+            OpenLibraryKey = rb.OpenLibraryKey,
+            CoverId = rb.CoverId,
+            FirstPublishYear = rb.FirstPublishYear,
+        };
+        db.Books.Add(book);
+        await db.SaveChangesAsync(ct);
+        return book;
+    }
+}

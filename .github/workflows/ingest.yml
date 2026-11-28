@@ -1,0 +1,206 @@
+name: Ingest
+
+# Runs the VibeShelf.Ingest pipeline against the live database and uploads the result.
+# MonsterASP is shared IIS hosting without reliable background jobs, so this is where new
+# posts, comments, images and book recommendations come from.
+
+on:
+  schedule:
+    - cron: '17 4 * * *' # daily, 04:17 UTC
+  workflow_dispatch:
+    inputs:
+      after:
+        description: 'Only posts created on/after this date (yyyy-mm-dd). Empty = last 30 days. Use an older date to backfill.'
+        required: false
+        default: ''
+      max_posts:
+        description: 'Stop syncing after this many posts (empty = no limit)'
+        required: false
+        default: ''
+      min_comments:
+        description: 'Skip posts with fewer comments'
+        required: false
+        default: '25'
+      time_limit:
+        description: 'Minutes of pipeline work before stopping cleanly; the next run continues'
+        required: false
+        default: '150'
+
+permissions:
+  contents: read
+
+# One ingest at a time. Deploys are only locked out while the result is being uploaded (see publish job).
+concurrency:
+  group: ingest
+  cancel-in-progress: false
+
+env:
+  MONSTERASP_HOST: ${{ secrets.MONSTERASP_HOST }}
+  MONSTERASP_USERNAME: ${{ secrets.MONSTERASP_USERNAME }}
+  LFTP_PASSWORD: ${{ secrets.MONSTERASP_PASSWORD }}
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DOTNET_NOLOGO: 1
+
+jobs:
+  # The scheduled run starts as soon as the workflow is on main; do nothing until the site is configured.
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      configured: ${{ steps.secrets.outputs.configured }}
+    steps:
+      - name: Check deployment secrets
+        id: secrets
+        run: |
+          if [ -n "$MONSTERASP_HOST" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::MONSTERASP_HOST, MONSTERASP_USERNAME and MONSTERASP_PASSWORD secrets are not set, skipping the ingest."
+          fi
+
+  ingest:
+    needs: check
+    if: needs.check.outputs.configured == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Install SFTP and SQLite clients
+        run: sudo apt-get update && sudo apt-get install --yes lftp sqlite3
+
+      # The site only reads the database, so it can be copied while the app is running.
+      # Images and covers stay on the server: the database records what is already there,
+      # so the pipeline only downloads new ones.
+      - name: Download live database
+        run: |
+          mkdir -p app-data
+          bash .github/scripts/sftp.sh 'get /wwwroot/App_Data/vibeshelf.db -o app-data/vibeshelf.db' \
+            || echo "::notice::No database on the server yet, starting a new one."
+
+      - name: Keep database backup
+        uses: actions/upload-artifact@v4
+        with:
+          name: vibeshelf-db-before-ingest-${{ github.run_number }}
+          path: app-data/vibeshelf.db
+          retention-days: 30
+          if-no-files-found: ignore
+
+      - name: Build pipeline
+        run: dotnet build backend/src/VibeShelf.Ingest -c Release
+
+      # --time-limit makes the pipeline stop cleanly (exit 0) and keep finished work, so a big
+      # backfill is uploaded in parts instead of being killed by the job timeout.
+      # With the ANTHROPIC_API_KEY secret set, book extraction uses Claude instead of the heuristics.
+      - name: Run pipeline
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          AFTER: ${{ inputs.after }}
+          MAX_POSTS: ${{ inputs.max_posts }}
+          MIN_COMMENTS: ${{ inputs.min_comments || '25' }}
+          TIME_LIMIT: ${{ inputs.time_limit || '150' }}
+        run: |
+          args=(run --data app-data --min-comments "$MIN_COMMENTS" --time-limit "$TIME_LIMIT" --concurrency 4)
+          [ -n "$AFTER" ] && args+=(--after "$AFTER")
+          [ -n "$MAX_POSTS" ] && args+=(--max-posts "$MAX_POSTS")
+          dotnet run --no-build -c Release --project backend/src/VibeShelf.Ingest -- "${args[@]}"
+
+      - name: Summarize
+        run: |
+          {
+            echo "### Ingest result"
+            echo '```'
+            sqlite3 app-data/vibeshelf.db "
+              select 'posts', count(*) from Posts union all
+              select 'posts with books', count(distinct PostId) from Recommendations union all
+              select 'posts waiting for extraction', count(*) from Posts where ExtractedAt is null union all
+              select 'books', count(distinct BookId) from Recommendations union all
+              select 'recommendations', count(*) from Recommendations;"
+            echo "new images: $(find app-data/images -type f 2>/dev/null | wc -l)"
+            echo "new covers: $(find app-data/covers -type f 2>/dev/null | wc -l)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Hand result to publish job
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-data
+          path: app-data
+          retention-days: 3
+          include-hidden-files: false
+
+  publish:
+    needs: ingest
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # Shares the lock with deploy.yml, so code deploys and data uploads never overlap.
+    concurrency:
+      group: deploy
+      cancel-in-progress: false
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download pipeline result
+        uses: actions/download-artifact@v4
+        with:
+          name: app-data
+          path: app-data
+
+      - name: Install SFTP client
+        run: sudo apt-get update && sudo apt-get install --yes lftp
+
+      # New files only, while the site stays up: the old database doesn't reference them yet.
+      - name: Upload new images and covers
+        run: |
+          mkdir -p app-data/images app-data/covers
+          bash .github/scripts/sftp.sh '
+            mkdir -p -f /wwwroot/App_Data/images /wwwroot/App_Data/covers
+            mirror --reverse --no-perms --verbose=1 app-data/images /wwwroot/App_Data/images
+            mirror --reverse --no-perms --verbose=1 app-data/covers /wwwroot/App_Data/covers
+          '
+
+      - name: Take application offline
+        run: |
+          printf '%s\n' '<!doctype html><title>Vibe Shelf</title><h1>Vibe Shelf is adding new vibes, back in a minute</h1>' > app_offline.htm
+          bash .github/scripts/sftp.sh 'put app_offline.htm -o /wwwroot/app_offline.htm'
+
+      - name: Wait for IIS to release the database
+        run: sleep 15
+
+      # The pipeline leaves vibeshelf.db self-contained (no WAL), so stale -wal/-shm files on the
+      # server must not be paired with the new file.
+      - name: Upload database
+        run: |
+          bash .github/scripts/sftp.sh '
+            put app-data/vibeshelf.db -o /wwwroot/App_Data/vibeshelf.db.new
+            rm -f /wwwroot/App_Data/vibeshelf.db-wal /wwwroot/App_Data/vibeshelf.db-shm
+            rm -f /wwwroot/App_Data/vibeshelf.db
+            mv /wwwroot/App_Data/vibeshelf.db.new /wwwroot/App_Data/vibeshelf.db
+          '
+
+      - name: Bring application online
+        if: always()
+        run: bash .github/scripts/sftp.sh 'rm -f /wwwroot/app_offline.htm'
+
+      - name: Smoke test
+        if: vars.MONSTERASP_URL != ''
+        env:
+          SITE_URL: ${{ vars.MONSTERASP_URL }}
+        run: |
+          for attempt in 1 2 3 4 5 6; do
+            posts=$(curl -s --fail "${SITE_URL%/}/api/stats" | jq -r '.posts // 0' 2>/dev/null || echo 0)
+            echo "Attempt $attempt: $posts posts"
+            [ "${posts:-0}" -gt 0 ] && exit 0
+            sleep 10
+          done
+          echo "::error::Expected ${SITE_URL%/}/api/stats to report posts after the upload"
+          exit 1
