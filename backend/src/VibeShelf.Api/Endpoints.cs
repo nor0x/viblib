@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using VibeShelf.Core;
 using VibeShelf.Core.Data;
@@ -35,7 +36,7 @@ public static class Endpoints
             await VisiblePosts(db).CountAsync(),
             await db.PostImages.CountAsync(i => i.LocalFile != null),
             await db.Comments.CountAsync(),
-            await db.Books.CountAsync(b => b.Recommendations.Any()),
+            await db.Books.CountAsync(b => b.Recommendations.AsQueryable().Any(Shown)),
             await db.Recommendations.CountAsync(),
             await db.Posts.MaxAsync(p => (DateTimeOffset?)p.IngestedAt)));
 
@@ -117,7 +118,7 @@ public static class Endpoints
         {
             var size = Math.Clamp(pageSize ?? 30, 1, 100);
             var p = Math.Max(page ?? 1, 1);
-            var query = db.Books.Where(b => b.Recommendations.Any());
+            var query = db.Books.Where(b => b.Recommendations.AsQueryable().Any(Shown));
             if (!string.IsNullOrWhiteSpace(q))
             {
                 var like = $"%{q.Trim()}%";
@@ -126,23 +127,23 @@ public static class Endpoints
             query = sort switch
             {
                 "title" => query.OrderBy(b => b.Title),
-                "mentions" => query.OrderByDescending(b => b.Recommendations.Count()),
-                _ => query.OrderByDescending(b => b.Recommendations.Select(r => r.PostId).Distinct().Count())
-                    .ThenByDescending(b => b.Recommendations.Count()),
+                "mentions" => query.OrderByDescending(b => b.Recommendations.AsQueryable().Count(Shown)),
+                _ => query.OrderByDescending(b => b.Recommendations.AsQueryable().Where(Shown).Select(r => r.PostId).Distinct().Count())
+                    .ThenByDescending(b => b.Recommendations.AsQueryable().Count(Shown)),
             };
             var total = await query.CountAsync();
             var rows = await query.Skip((p - 1) * size).Take(size)
                 .Select(b => new
                 {
                     Book = b,
-                    PostCount = b.Recommendations.Select(r => r.PostId).Distinct().Count(),
-                    MentionCount = b.Recommendations.Count(),
+                    PostCount = b.Recommendations.AsQueryable().Where(Shown).Select(r => r.PostId).Distinct().Count(),
+                    MentionCount = b.Recommendations.AsQueryable().Count(Shown),
                 })
                 .ToListAsync();
 
             // First image of each post the book was recommended for.
             var bookIds = rows.Select(r => r.Book.Id).ToList();
-            var vibeImages = (await db.Recommendations.Where(r => bookIds.Contains(r.BookId))
+            var vibeImages = (await db.Recommendations.Where(r => bookIds.Contains(r.BookId)).Where(Shown)
                     .Select(r => new
                     {
                         r.BookId,
@@ -174,13 +175,20 @@ public static class Endpoints
                 .OrderByDescending(p => p.Post.Score)
                 .ToList();
             return Results.Ok(new BookDetailDto(book.Id, book.Title, book.Author, CoverUrl(book.CoverId), book.FirstPublishYear,
-                OpenLibraryUrl(book), recs.Count, posts));
+                OpenLibraryUrl(book), posts.Sum(p => p.Mentions.Count), posts));
         });
     }
 
     /// <summary>Posts that have at least one image we could download.</summary>
     private static IQueryable<Post> VisiblePosts(VibeShelfDb db) =>
         db.Posts.Where(p => !p.Over18 && p.Images.Any(i => i.LocalFile != null));
+
+    /// <summary>
+    /// Recommendations made under a visible post. Book counts only include these, so a book page
+    /// never claims more vibes or mentions than it shows (e.g. posts whose images were deleted on Reddit).
+    /// </summary>
+    private static readonly Expression<Func<Recommendation, bool>> Shown =
+        r => !r.Post!.Over18 && r.Post.Images.Any(i => i.LocalFile != null);
 
     private static async Task<List<PostSummaryDto>> PostSummaries(VibeShelfDb db, List<string> ids)
     {
