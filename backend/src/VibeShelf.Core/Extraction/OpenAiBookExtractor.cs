@@ -6,8 +6,7 @@ namespace VibeShelf.Core.Extraction;
 
 /// <summary>
 /// Same job as <see cref="ClaudeBookExtractor"/>, using OpenAI Chat Completions with a strict JSON
-/// schema. Only the SDK's stable surface is used: its Responses API and reasoning-effort setting are
-/// still marked experimental, so the model runs at its default effort. Enabled when OPENAI_API_KEY is set.
+/// schema (the SDK's Responses API is still marked experimental). Enabled when OPENAI_API_KEY is set.
 /// </summary>
 public class OpenAiBookExtractor(ChatClient client, string model, ILogger<OpenAiBookExtractor> logger) : IBookExtractor
 {
@@ -20,18 +19,25 @@ public class OpenAiBookExtractor(ChatClient client, string model, ILogger<OpenAi
     {
         ResponseFormat = ChatResponseFormat.CreateJsonSchemaFormat(
             "book_suggestions", BinaryData.FromString(LlmExtraction.SchemaJson), jsonSchemaIsStrict: true),
+        // Hidden reasoning is billed as output (5x the input price) and the model's default is
+        // "medium"; listing titles needs little of it. The SDK still flags this property as
+        // experimental, so this is the one place that opts in.
+#pragma warning disable OPENAI001
+        ReasoningEffortLevel = ChatReasoningEffortLevel.Low,
+#pragma warning restore OPENAI001
         MaxOutputTokenCount = 16000,
         // Threads are public Reddit data, but there's no reason to keep them on OpenAI's side.
         StoredOutputEnabled = false,
     };
 
-    public async Task<IReadOnlyList<BookCandidate>> ExtractAsync(Post post, IReadOnlyList<Comment> comments, CancellationToken ct)
+    public async Task<IReadOnlyList<BookCandidate>> ExtractAsync(
+        Post post, IReadOnlyList<Comment> comments, IReadOnlyList<Comment> context, CancellationToken ct)
     {
         var relevant = LlmExtraction.RelevantComments(comments);
         if (relevant.Count == 0) return [];
 
         ChatCompletion completion = await client.CompleteChatAsync(
-            [new SystemChatMessage(LlmExtraction.SystemPrompt), new UserChatMessage(LlmExtraction.BuildPrompt(post, relevant))],
+            [new SystemChatMessage(LlmExtraction.SystemPrompt), new UserChatMessage(LlmExtraction.BuildPrompt(post, relevant, context))],
             Options, ct);
 
         if (completion.FinishReason != ChatFinishReason.Stop || completion.Refusal is { Length: > 0 })

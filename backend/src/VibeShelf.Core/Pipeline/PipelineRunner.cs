@@ -280,6 +280,7 @@ public class PipelineRunner(
                             (force || p.ExtractedAt == null || upgradeHeuristic && p.ExtractedWith == heuristicName))
                 .OrderByDescending(p => p.Score).Select(p => p.Id).ToListAsync(ct);
         }
+        await MergeDuplicateBooksAsync(ct);
         var resolver = new BookResolver(openLibrary, cache, maxConcurrency: lookupConcurrency);
         var bookLock = new SemaphoreSlim(1);
         var total = 0;
@@ -292,16 +293,27 @@ public class PipelineRunner(
                 {
                     Post post;
                     List<Comment> comments;
+                    HashSet<(int BookId, string CommentId)> existing;
                     await using (var db = dbFactory())
                     {
                         post = await db.Posts.AsNoTracking().FirstAsync(p => p.Id == postId, token);
                         comments = await db.Comments.AsNoTracking().Where(c => c.PostId == postId).ToListAsync(token);
+                        existing = (await db.Recommendations.Where(r => r.PostId == postId)
+                            .Select(r => new { r.BookId, r.CommentId }).ToListAsync(token))
+                            .Select(r => (r.BookId, r.CommentId)).ToHashSet();
                     }
+
+                    // Same extractor as last time: only comments it hasn't seen yet, with the rest as
+                    // context. Threads keep growing for days, and resending them whole each run cost
+                    // about 3x the tokens. A different extractor (or --force) redoes the whole thread.
+                    var incremental = !force && post.ExtractedWith == extractor.Name;
+                    var pending = incremental ? comments.Where(c => c.ExtractedAt == null).ToList() : comments;
+                    var context = incremental ? comments.Where(c => c.ExtractedAt != null).ToList() : [];
 
                     List<(BookCandidate Candidate, ResolvedBook Book)> resolved;
                     try
                     {
-                        var candidates = await extractor.ExtractAsync(post, comments, token);
+                        var candidates = pending.Count == 0 ? [] : await extractor.ExtractAsync(post, pending, context, token);
                         // The resolver's throttle bounds Open Library traffic across all posts.
                         var lookups = await Task.WhenAll(candidates.Select(async c => (Candidate: c, Book: await resolver.ResolveAsync(c, token))));
                         resolved = lookups.Where(x => x.Book is not null).Select(x => (x.Candidate, Book: x.Book!)).ToList();
@@ -326,12 +338,19 @@ public class PipelineRunner(
                     try
                     {
                         await using var db = dbFactory();
-                        await db.Recommendations.Where(r => r.PostId == postId).ExecuteDeleteAsync(token);
+                        // Recommendations and the comments' ExtractedAt change together, or an interrupted
+                        // run would extract the same comments again on top of their saved results.
+                        await using var tx = await db.Database.BeginTransactionAsync(token);
+                        if (!incremental)
+                        {
+                            await db.Recommendations.Where(r => r.PostId == postId).ExecuteDeleteAsync(token);
+                            existing.Clear();
+                        }
                         var seen = new HashSet<(int, string)>();
                         foreach (var (c, rb) in resolved)
                         {
                             var book = await UpsertBookAsync(db, rb, token);
-                            if (!seen.Add((book.Id, c.CommentId))) continue;
+                            if (existing.Contains((book.Id, c.CommentId)) || !seen.Add((book.Id, c.CommentId))) continue;
                             db.Recommendations.Add(new Recommendation
                             {
                                 PostId = postId,
@@ -342,10 +361,15 @@ public class PipelineRunner(
                                 Extractor = c.Kind == MentionKind.Llm ? extractor.Name : $"{extractor.Name}:{c.Kind}",
                             });
                         }
+                        var now = DateTimeOffset.UtcNow;
+                        var pendingIds = pending.Select(c => c.Id).ToList();
+                        await db.Comments.Where(c => c.PostId == postId && pendingIds.Contains(c.Id))
+                            .ExecuteUpdateAsync(u => u.SetProperty(c => c.ExtractedAt, now), token);
                         var tracked = await db.Posts.FirstAsync(p => p.Id == postId, token);
-                        tracked.ExtractedAt = DateTimeOffset.UtcNow;
+                        tracked.ExtractedAt = now;
                         tracked.ExtractedWith = extractor.Name;
                         await db.SaveChangesAsync(token);
+                        await tx.CommitAsync(token);
                         Interlocked.Add(ref total, seen.Count);
                         var n = Interlocked.Increment(ref done);
                         if (n % 10 == 0 || n == 1)
@@ -381,11 +405,58 @@ public class PipelineRunner(
         _ => false,
     };
 
+    /// <summary>
+    /// Folds books that share a <see cref="TextNormalizer.TitleKey"/> (same main title and author
+    /// surname, e.g. duplicate Open Library works) into the most recommended one. Also fills in
+    /// TitleKey for books created before it existed.
+    /// </summary>
+    public async Task<int> MergeDuplicateBooksAsync(CancellationToken ct)
+    {
+        await using var db = dbFactory();
+        foreach (var b in await db.Books.Where(b => b.TitleKey == null).ToListAsync(ct))
+            b.TitleKey = TextNormalizer.TitleKey(b.Title, b.Author);
+        await db.SaveChangesAsync(ct);
+
+        var groups = await db.Books.Where(b => b.Recommendations.Any())
+            .GroupBy(b => b.TitleKey).Where(g => g.Count() > 1).Select(g => g.Key).ToListAsync(ct);
+        var merged = 0;
+        foreach (var titleKey in groups)
+        {
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            var books = await db.Books.Where(b => b.TitleKey == titleKey)
+                .OrderByDescending(b => b.Recommendations.Count()).ThenByDescending(b => b.CoverId != null).ThenBy(b => b.Id)
+                .ToListAsync(ct);
+            var keep = books[0];
+            var taken = (await db.Recommendations.Where(r => r.BookId == keep.Id).Select(r => new { r.PostId, r.CommentId }).ToListAsync(ct))
+                .Select(r => (r.PostId, r.CommentId)).ToHashSet();
+            foreach (var dup in books.Skip(1))
+            {
+                foreach (var r in await db.Recommendations.Where(r => r.BookId == dup.Id).ToListAsync(ct))
+                {
+                    // The same comment may already point at the kept book.
+                    if (taken.Add((r.PostId, r.CommentId))) r.BookId = keep.Id;
+                    else db.Recommendations.Remove(r);
+                }
+                await db.SaveChangesAsync(ct);
+                db.Books.Remove(dup);
+                merged++;
+            }
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+        }
+        if (merged > 0) logger.LogInformation("Books: merged {Merged} duplicates", merged);
+        return merged;
+    }
+
     private static async Task<Book> UpsertBookAsync(VibeShelfDb db, ResolvedBook rb, CancellationToken ct)
     {
         var key = rb.OpenLibraryKey is not null ? $"ol:{rb.OpenLibraryKey}" : TextNormalizer.BookKey(rb.Title, rb.Author);
-        var book = db.Books.Local.FirstOrDefault(b => b.NormalizedKey == key)
-                   ?? await db.Books.FirstOrDefaultAsync(b => b.NormalizedKey == key, ct);
+        var titleKey = TextNormalizer.TitleKey(rb.Title, rb.Author);
+        // Same catalog work, or another work (or an unmatched mention) of the same title by the same author.
+        var book = db.Books.Local.FirstOrDefault(b => b.NormalizedKey == key || b.TitleKey == titleKey)
+                   ?? await db.Books.FirstOrDefaultAsync(b => b.NormalizedKey == key, ct)
+                   ?? await db.Books.Where(b => b.TitleKey == titleKey)
+                       .OrderByDescending(b => b.Recommendations.Count()).FirstOrDefaultAsync(ct);
         if (book is not null) return book;
 
         book = new Book
@@ -393,6 +464,7 @@ public class PipelineRunner(
             Title = rb.Title,
             Author = rb.Author,
             NormalizedKey = key,
+            TitleKey = titleKey,
             OpenLibraryKey = rb.OpenLibraryKey,
             CoverId = rb.CoverId,
             FirstPublishYear = rb.FirstPublishYear,

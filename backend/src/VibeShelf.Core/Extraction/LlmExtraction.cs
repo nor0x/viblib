@@ -49,17 +49,38 @@ public static class LlmExtraction
     public static List<Comment> RelevantComments(IReadOnlyList<Comment> comments) =>
         comments.Where(c => c.Author != "AutoModerator" && c.Body is not ("[deleted]" or "[removed]")).ToList();
 
-    /// <summary>The thread as one user message: post first, then one line per comment with its id and parent.</summary>
-    public static string BuildPrompt(Post post, IReadOnlyList<Comment> relevant)
+    /// <summary>
+    /// The thread as one user message: post first, then one line per comment with its id and parent.
+    /// On an incremental run only new comments are listed; the earlier comments they reply to come
+    /// first as context, so "this!" under "The Night Circus" still makes sense.
+    /// </summary>
+    public static string BuildPrompt(Post post, IReadOnlyList<Comment> comments, IReadOnlyList<Comment>? context = null)
     {
         var prompt = new StringBuilder();
         prompt.AppendLine($"Post title: {post.Title}");
-        if (!string.IsNullOrWhiteSpace(post.SelfText)) prompt.AppendLine($"Post text: {post.SelfText}");
+        if (!string.IsNullOrWhiteSpace(post.SelfText)) prompt.AppendLine($"Post text: {Clean(post.SelfText)}");
+
+        var parentIds = comments.Where(c => !c.IsTopLevel).Select(c => c.ParentId[3..]).ToHashSet();
+        var parents = (context ?? []).Where(c => parentIds.Contains(c.Id)).ToList();
+        if (parents.Count > 0)
+        {
+            prompt.AppendLine().AppendLine("Earlier comments, for context only (already processed, do not list their books):");
+            foreach (var c in parents) prompt.AppendLine(Line(c));
+        }
+
         prompt.AppendLine().AppendLine("Comments (id | parent | text):");
-        foreach (var c in relevant)
-            prompt.AppendLine($"[{c.Id} | {(c.IsTopLevel ? "post" : c.ParentId[3..])}] {c.Body.Replace('\n', ' ')}");
+        foreach (var c in comments) prompt.AppendLine(Line(c));
         return prompt.ToString();
+
+        static string Line(Comment c) => $"[{c.Id} | {(c.IsTopLevel ? "post" : c.ParentId[3..])}] {Clean(c.Body)}";
     }
+
+    /// <summary>
+    /// Same cleanup the heuristics use: drops quoted parent text ("> …") and link targets, which
+    /// repeat what's already in the thread and cost tokens; then one line per comment.
+    /// </summary>
+    private static string Clean(string body) =>
+        string.Join(' ', HeuristicCandidateExtractor.Preprocess(body).Split((char[])['\n', ' '], StringSplitOptions.RemoveEmptyEntries));
 
     /// <summary>Parses the model's JSON reply, dropping books attributed to comments that aren't in the thread.</summary>
     public static IReadOnlyList<BookCandidate> Parse(string json, IReadOnlyList<Comment> relevant)

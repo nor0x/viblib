@@ -52,3 +52,39 @@ public class BookResolverTests
     public void Title_cases_lowercase_catalog_titles(string input, string expected) =>
         Assert.Equal(expected, TextNormalizer.DisplayTitle(input));
 }
+
+public class DedupeAndArticleTests
+{
+    private static OpenLibraryWork Work(string title, string author, int readingLog) =>
+        new($"/works/{title.GetHashCode():X}", title, [author], 2000, null, 1, readingLog);
+
+    [Fact]
+    public void Lookup_keys_keep_articles()
+    {
+        Assert.NotEqual(TextNormalizer.NormalizeKeepingArticle("The Secret History"), TextNormalizer.NormalizeKeepingArticle("A Secret History"));
+        Assert.Equal(TextNormalizer.NormalizeTitle("The Secret History"), TextNormalizer.NormalizeTitle("A Secret History"));
+    }
+
+    [Fact]
+    public void Prefers_the_article_the_reader_wrote()
+    {
+        var c = new BookCandidate("c", "The Secret History", null, MentionKind.ShortLine, "");
+        var best = BookResolver.Best(c, [Work("A Secret History", "Mary Gentle", 9000), Work("The Secret History", "Donna Tartt", 2000)],
+            minTitle: 0.92, requireAuthor: false, minReadingLog: 25);
+        Assert.Equal("Donna Tartt", best?.Authors[0]);
+    }
+
+    [Theory]
+    [InlineData("The Dark Tower", "Stephen King", "The Dark Tower (series) 1-8", "Stephen King")]
+    [InlineData("Blood Over Bright Haven", "M.L. Wang", "Blood Over Bright Haven", "M. L. Wang")]
+    [InlineData("The Little Prince", "Antoine de Saint-Exupéry", "Little Prince", "Antoine de Saint-Exupery")]
+    [InlineData("Midnight Sun", "Stephanie H. Meyer", "Midnight Sun", "Stephenie Meyer")]
+    public void Title_key_folds_duplicate_works(string t1, string a1, string t2, string a2) =>
+        Assert.Equal(TextNormalizer.TitleKey(t1, a1), TextNormalizer.TitleKey(t2, a2));
+
+    [Theory]
+    [InlineData("Dark Matter", "Blake Crouch", "Dark Matter", "Michelle Paver")]
+    [InlineData("The Secret History", "Donna Tartt", "A Secret History", "Mary Gentle")]
+    public void Title_key_keeps_different_books_apart(string t1, string a1, string t2, string a2) =>
+        Assert.NotEqual(TextNormalizer.TitleKey(t1, a1), TextNormalizer.TitleKey(t2, a2));
+}

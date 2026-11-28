@@ -45,12 +45,17 @@ namespace VibeShelf.Core.Data.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("TitleKey")
+                        .HasColumnType("TEXT");
+
                     b.HasKey("Id");
 
                     b.HasIndex("NormalizedKey")
                         .IsUnique();
 
                     b.HasIndex("OpenLibraryKey");
+
+                    b.HasIndex("TitleKey");
 
                     b.ToTable("Books");
                 });
@@ -84,6 +89,9 @@ namespace VibeShelf.Core.Data.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<long>("CreatedUtc")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("ExtractedAt")
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("ParentId")

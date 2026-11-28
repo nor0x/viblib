@@ -140,14 +140,18 @@ public class BookResolver(OpenLibraryClient openLibrary, BookLookupCache cache, 
         // Among near-equal title matches, the most-read work is almost always the one meant
         // ("Rebecca" → du Maurier, not a 2009 picture book).
         var top = scored.Max(x => x.Sim);
+        // Similarity ignores articles, so "The Secret History" also matches "A Secret History";
+        // a different article written by the reader is a strong signal it's the other book.
+        var article = TextNormalizer.LeadingArticleOf(c.Title);
         return scored.Where(x => x.Sim >= top - 0.05)
-            .OrderByDescending(x => x.Work.ReadingLogCount + 5 * x.Work.EditionCount)
+            .OrderBy(x => article != "" && TextNormalizer.LeadingArticleOf(x.Work.Title) is { Length: > 0 } a && a != article)
+            .ThenByDescending(x => x.Work.ReadingLogCount + 5 * x.Work.EditionCount)
             .First().Work;
     }
 
     private async Task<IReadOnlyList<OpenLibraryWork>> SearchAsync(string title, string? author, CancellationToken ct)
     {
-        var key = $"{TextNormalizer.NormalizeTitle(title)}|{TextNormalizer.NormalizeAuthor(author)}";
+        var key = $"{TextNormalizer.NormalizeKeepingArticle(title)}|{TextNormalizer.NormalizeAuthor(author)}";
         if (cache.TryGet(key, out var cached)) return cached;
         await _throttle.WaitAsync(ct);
         try

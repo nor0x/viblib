@@ -42,6 +42,7 @@ public class VibeShelfDb(DbContextOptions<VibeShelfDb> options) : DbContext(opti
         {
             e.HasIndex(x => x.NormalizedKey).IsUnique();
             e.HasIndex(x => x.OpenLibraryKey);
+            e.HasIndex(x => x.TitleKey);
             e.HasMany(x => x.Recommendations).WithOne(r => r.Book).HasForeignKey(r => r.BookId);
         });
         b.Entity<Recommendation>(e =>

@@ -20,7 +20,8 @@ public class ClaudeBookExtractor(AnthropicClient client, string model, ILogger<C
     private static readonly Dictionary<string, JsonElement> Schema =
         JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(LlmExtraction.SchemaJson)!;
 
-    public async Task<IReadOnlyList<BookCandidate>> ExtractAsync(Post post, IReadOnlyList<Comment> comments, CancellationToken ct)
+    public async Task<IReadOnlyList<BookCandidate>> ExtractAsync(
+        Post post, IReadOnlyList<Comment> comments, IReadOnlyList<Comment> context, CancellationToken ct)
     {
         var relevant = LlmExtraction.RelevantComments(comments);
         if (relevant.Count == 0) return [];
@@ -30,7 +31,7 @@ public class ClaudeBookExtractor(AnthropicClient client, string model, ILogger<C
             Model = model,
             MaxTokens = 16000,
             System = LlmExtraction.SystemPrompt,
-            Messages = [new BetaUserMessageParam { Content = LlmExtraction.BuildPrompt(post, relevant) }],
+            Messages = [new BetaUserMessageParam { Content = LlmExtraction.BuildPrompt(post, relevant, context) }],
             OutputConfig = new BetaOutputConfig
             {
                 Effort = Effort.Low,

@@ -7,15 +7,31 @@ namespace VibeShelf.Core.Extraction;
 public static partial class TextNormalizer
 {
     /// <summary>Lowercase, strip accents and punctuation, collapse whitespace, drop a leading article.</summary>
-    public static string NormalizeTitle(string title)
+    public static string NormalizeTitle(string title) => LeadingArticle().Replace(NormalizeKeepingArticle(title), "");
+
+    /// <summary>
+    /// Like <see cref="NormalizeTitle"/> but keeps "the"/"a"/"an": "The Secret History" (Tartt) and
+    /// "A Secret History" (Gentle) are different books and must not share a catalog lookup.
+    /// </summary>
+    public static string NormalizeKeepingArticle(string title)
     {
         var s = StripAccents(title).ToLowerInvariant();
         s = s.Replace('&', ' ').Replace("’", "'");
         s = NonWord().Replace(s, " ");
-        s = Spaces().Replace(s, " ").Trim();
-        s = LeadingArticle().Replace(s, "");
-        return s;
+        return Spaces().Replace(s, " ").Trim();
     }
+
+    /// <summary>"the", "a", "an" or "" for the start of a title.</summary>
+    public static string LeadingArticleOf(string title) =>
+        LeadingArticle().Match(NormalizeKeepingArticle(title)) is { Success: true } m ? m.Value.Trim() : "";
+
+    /// <summary>
+    /// Identity of a book for de-duplication: main title (no subtitle or "(series) 1-8") plus author
+    /// surname. Open Library has duplicate works for many books ("Blood Over Bright Haven" by
+    /// "M.L. Wang" and "M. L. Wang"); this folds them into one.
+    /// </summary>
+    public static string TitleKey(string title, string? author) =>
+        $"{NormalizeTitle(MainTitle(title))}|{AuthorSurname(author)}";
 
     /// <summary>Title without a subtitle ("Dune: Deluxe Edition" → "Dune").</summary>
     public static string MainTitle(string title)

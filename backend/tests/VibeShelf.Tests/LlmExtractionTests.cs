@@ -30,6 +30,23 @@ public class LlmExtractionTests
     }
 
     [Fact]
+    public void Incremental_prompt_lists_new_comments_with_their_parents_as_context()
+    {
+        var old1 = C("a1", "The Night Circus!");
+        var old2 = C("a2", "Unrelated older comment");
+        var reply = C("b1", "> The Night Circus!\nthis, and [Piranesi](https://example.com/piranesi)", parent: "t1_a1");
+        var prompt = LlmExtraction.BuildPrompt(Post, [reply], [old1, old2]);
+
+        Assert.Contains("for context only", prompt);
+        Assert.Contains("[a1 | post] The Night Circus!", prompt);
+        Assert.DoesNotContain("Unrelated older comment", prompt);
+        // Quoted parent text and link targets are dropped.
+        Assert.Contains("[b1 | a1] this, and Piranesi", prompt);
+        Assert.DoesNotContain("example.com", prompt);
+        Assert.True(prompt.IndexOf("[a1 |", StringComparison.Ordinal) < prompt.IndexOf("Comments (id", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void Parse_keeps_books_from_real_comments_only()
     {
         var relevant = new List<Comment> { C("a1", "x"), C("a2", "y") };

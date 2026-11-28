@@ -78,14 +78,22 @@ Comments are casual ("Firestarter.", "*The Snow Child* by Eowyn Ivey hits some o
   - `claude` needs `ANTHROPIC_API_KEY`; default model `claude-opus-5-5`, with server-side refusal
     fallback.
   - `openai` needs `OPENAI_API_KEY`; default model `gpt-6-luna` (OpenAI's model for high-volume
-    tasks), via Chat Completions with a strict JSON schema. It uses only the SDK's stable API, so
-    the model runs at its default reasoning effort.
+    tasks), via Chat Completions with a strict JSON schema and low reasoning effort.
 
   `--extractor auto` (the default) picks Claude, then OpenAI, then the heuristics, depending on which
   keys are set. `--model` overrides the model. When a language model runs, it also re-extracts posts
   the heuristics handled earlier, so adding a key upgrades the existing archive (most upvoted
   first). A rejected key or exhausted quota stops the run with exit code 2 instead of silently
   extracting nothing.
+
+**Extraction is incremental.** Comments are marked once extracted, and a thread that gains comments
+only sends the new ones to the extractor, with the earlier comments they reply to as context.
+Re-sending whole threads used about 3× the input tokens, because threads keep growing for days.
+Quoted text and link targets are stripped before sending.
+
+**Books are de-duplicated** by Open Library work, and also by main title + author surname. Open
+Library has duplicate works for many books ("Blood Over Bright Haven" by "M.L. Wang" and
+"M. L. Wang"); these are folded into one book at insert time and at the start of every extract run.
 
 Open Library lookups are cached in the `BookLookups` table, so re-running extraction (`extract --force`)
 only queries new titles. Open Library search is slow (about 2–3 s per query), so the first

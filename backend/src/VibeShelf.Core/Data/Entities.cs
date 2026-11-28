@@ -58,6 +58,8 @@ public class Comment
     public required string Body { get; set; }
     public int Score { get; set; }
     public DateTimeOffset CreatedUtc { get; set; }
+    /// <summary>When book extraction last covered this comment; new comments are extracted incrementally.</summary>
+    public DateTimeOffset? ExtractedAt { get; set; }
 
     public bool IsTopLevel => ParentId.StartsWith("t3_", StringComparison.Ordinal);
 }
@@ -69,6 +71,8 @@ public class Book
     public string? Author { get; set; }
     /// <summary>Normalized "title|author" used to dedupe books that were not matched in Open Library.</summary>
     public required string NormalizedKey { get; set; }
+    /// <summary>Main title + author surname (<see cref="Extraction.TextNormalizer.TitleKey"/>), to fold duplicate catalog works.</summary>
+    public string? TitleKey { get; set; }
     /// <summary>Open Library work key, e.g. "/works/OL45804W".</summary>
     public string? OpenLibraryKey { get; set; }
     public long? CoverId { get; set; }
