@@ -40,10 +40,10 @@
 		class="search"
 		onsubmit={(e) => {
 			e.preventDefault();
-			update({ q: search.trim() || null });
+			if (search.trim()) goto(`/search?q=${encodeURIComponent(search.trim())}`);
 		}}
 	>
-		<input class="field" type="search" placeholder="Search vibes: autumn, gothic, ocean…" bind:value={search} />
+		<input class="field" type="search" placeholder="Search moods, vibes or books: rainy, gothic, Piranesi…" bind:value={search} />
 	</form>
 	<div class="sorts" role="tablist">
 		{#each sorts as s (s.value)}

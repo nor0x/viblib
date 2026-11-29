@@ -8,6 +8,7 @@ using VibeShelf.Core;
 using VibeShelf.Core.Data;
 using VibeShelf.Core.Extraction;
 using VibeShelf.Core.Pipeline;
+using VibeShelf.Core.Search;
 using VibeShelf.Core.Sources;
 
 const string Usage = """
@@ -22,6 +23,7 @@ const string Usage = """
       images      download post images to the data directory
       extract     find book recommendations in comments and match them to Open Library
       covers      cache Open Library cover images for recommended books
+      index       rebuild the search index (also done at the end of every command)
 
     Options:
       --subreddit <name>      default BooksThatFeelLikeThis
@@ -46,7 +48,7 @@ if (opts.ContainsKey("help") || opts.ContainsKey("h"))
 }
 
 var command = opts.GetValueOrDefault("_command", "run");
-if (command is not ("run" or "sync" or "comments" or "images" or "extract" or "covers"))
+if (command is not ("run" or "sync" or "comments" or "images" or "extract" or "covers" or "index"))
 {
     Console.Error.WriteLine($"Unknown command '{command}'.\n\n{Usage}");
     return 1;
@@ -144,10 +146,16 @@ await using (var db = new VibeShelfDb(dbOptions))
 }
 return 0;
 
-// Fold the WAL back into vibeshelf.db and leave it in rollback-journal mode, so the database is
-// one self-contained file that can be copied or uploaded without its -wal/-shm companions.
+// Refresh the search index with whatever this run saved, then fold the WAL back into vibeshelf.db
+// and leave it in rollback-journal mode, so the database is one self-contained file that can be
+// copied or uploaded without its -wal/-shm companions.
 async Task FinalizeDatabaseAsync()
 {
+    await using (var indexDb = new VibeShelfDb(dbOptions))
+    {
+        await SearchIndex.RebuildAsync(indexDb);
+        log.LogInformation("Search index rebuilt");
+    }
     SqliteConnection.ClearAllPools();
     await using var db = new VibeShelfDb(dbOptions);
     await db.Database.ExecuteSqlRawAsync("PRAGMA wal_checkpoint(TRUNCATE);");

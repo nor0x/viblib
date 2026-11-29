@@ -1,7 +1,10 @@
 using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using VibeShelf.Core;
 using VibeShelf.Core.Data;
+using VibeShelf.Core.Extraction;
+using VibeShelf.Core.Search;
 
 namespace VibeShelf.Api;
 
@@ -22,6 +25,13 @@ public record BookDetailDto(int Id, string Title, string? Author, string? CoverU
 public record PagedResult<T>(IReadOnlyList<T> Items, int Total, int Page, int PageSize);
 public record FlairDto(string Name, int Count);
 public record StatsDto(int Posts, int Images, int Comments, int Books, int Recommendations, DateTimeOffset? LastIngestedAt);
+public record MoodBookDto(BookSummaryDto Book, int MatchingVibes);
+/// <param name="BooksFirst">The query names a book or author, so title matches lead.</param>
+/// <param name="SimilarTo">The book the query names; MoodBooks are then books recommended alongside it.</param>
+public record SearchResultDto(
+    string Query, IReadOnlyList<PostSummaryDto> Vibes, int VibeCount, IReadOnlyList<MoodBookDto> MoodBooks,
+    IReadOnlyList<BookSummaryDto> Books, bool BooksFirst, BookRefDto? SimilarTo);
+public record MoodDto(string Term, int Count);
 
 public static class Endpoints
 {
@@ -52,8 +62,19 @@ public static class Endpoints
             var size = Math.Clamp(pageSize ?? 24, 1, 100);
             var p = Math.Max(page ?? 1, 1);
             var query = VisiblePosts(db);
-            if (!string.IsNullOrWhiteSpace(q)) query = query.Where(x => EF.Functions.Like(x.Title, $"%{q.Trim()}%"));
+            List<string>? ranked = null;
+            if (!string.IsNullOrWhiteSpace(q))
+            {
+                ranked = (await SearchIndex.SearchPostsAsync(db, q, 2000)).Select(h => h.Id).ToList();
+                query = query.Where(x => ranked.Contains(x.Id));
+            }
             if (!string.IsNullOrWhiteSpace(flair)) query = query.Where(x => x.Flair == flair);
+            if (ranked is not null && sort is null or "relevance")
+            {
+                var matching = (await query.Select(x => x.Id).ToListAsync()).ToHashSet();
+                var pageIds = ranked.Where(matching.Contains).Skip((p - 1) * size).Take(size).ToList();
+                return new PagedResult<PostSummaryDto>(await PostSummaries(db, pageIds), matching.Count, p, size);
+            }
             query = sort switch
             {
                 "new" => query.OrderByDescending(x => x.CreatedUtc),
@@ -121,8 +142,14 @@ public static class Endpoints
             var query = db.Books.Where(b => b.Recommendations.AsQueryable().Any(Shown));
             if (!string.IsNullOrWhiteSpace(q))
             {
-                var like = $"%{q.Trim()}%";
-                query = query.Where(b => EF.Functions.Like(b.Title, like) || EF.Functions.Like(b.Author!, like));
+                var ranked = (await SearchIndex.SearchBooksAsync(db, q, 2000)).Select(h => int.Parse(h.Id)).ToList();
+                query = query.Where(b => ranked.Contains(b.Id));
+                if (sort is null or "relevance")
+                {
+                    var matching = (await query.Select(b => b.Id).ToListAsync()).ToHashSet();
+                    var pageIds = ranked.Where(matching.Contains).Skip((p - 1) * size).Take(size).ToList();
+                    return new PagedResult<BookSummaryDto>(await BookSummaries(db, pageIds), matching.Count, p, size);
+                }
             }
             query = sort switch
             {
@@ -132,32 +159,67 @@ public static class Endpoints
                     .ThenByDescending(b => b.Recommendations.AsQueryable().Count(Shown)),
             };
             var total = await query.CountAsync();
-            var rows = await query.Skip((p - 1) * size).Take(size)
-                .Select(b => new
-                {
-                    Book = b,
-                    PostCount = b.Recommendations.AsQueryable().Where(Shown).Select(r => r.PostId).Distinct().Count(),
-                    MentionCount = b.Recommendations.AsQueryable().Count(Shown),
-                })
-                .ToListAsync();
-
-            // First image of each post the book was recommended for.
-            var bookIds = rows.Select(r => r.Book.Id).ToList();
-            var vibeImages = (await db.Recommendations.Where(r => bookIds.Contains(r.BookId)).Where(Shown)
-                    .Select(r => new
-                    {
-                        r.BookId,
-                        File = r.Post!.Images.Where(i => i.LocalFile != null).OrderBy(i => i.Position).Select(i => i.LocalFile).FirstOrDefault(),
-                    })
-                    .ToListAsync())
-                .Where(x => x.File != null)
-                .GroupBy(x => x.BookId)
-                .ToDictionary(g => g.Key, g => g.Select(x => $"/images/{x.File}").Distinct().Take(4).ToList());
-
-            return new PagedResult<BookSummaryDto>(rows.Select(r => new BookSummaryDto(
-                r.Book.Id, r.Book.Title, r.Book.Author, CoverUrl(r.Book.CoverId), r.Book.FirstPublishYear, r.PostCount, r.MentionCount,
-                vibeImages.GetValueOrDefault(r.Book.Id) ?? [])).ToList(), total, p, size);
+            var ids = await query.Skip((p - 1) * size).Take(size).Select(b => b.Id).ToListAsync();
+            return new PagedResult<BookSummaryDto>(await BookSummaries(db, ids), total, p, size);
         });
+
+        // One query for the search page: matching vibes, the books recommended for them (searching
+        // a mood finds books whose titles have nothing to do with it), and title/author matches.
+        api.MapGet("/search", async (VibeShelfDb db, string? q, int? vibes) =>
+        {
+            // "Show more" asks for a bigger list rather than a next page, so the order never shifts.
+            var vibeLimit = Math.Clamp(vibes ?? 24, 1, 240);
+            var query = (q ?? "").Trim();
+            if (query.Length == 0) return new SearchResultDto("", [], 0, [], [], false, null);
+
+            var hits = await SearchIndex.SearchPostsAsync(db, query, 500);
+            var hitIds = hits.Select(h => h.Id).ToList();
+            var scores = await VisiblePosts(db).Where(p => hitIds.Contains(p.Id))
+                .Select(p => new { p.Id, p.Score }).ToDictionaryAsync(p => p.Id, p => p.Score);
+            // bm25 is negative, lower is better. Upvotes nudge strong matches on loved posts up.
+            var ranked = hits.Where(h => scores.ContainsKey(h.Id))
+                .OrderByDescending(h => -h.Rank * (1 + Math.Log10(1 + Math.Max(scores[h.Id], 0)) / 4))
+                .Select(h => h.Id).ToList();
+
+            var bookHits = (await SearchIndex.SearchBooksAsync(db, query, 50)).Select(h => int.Parse(h.Id)).ToList();
+            var shownBooks = await db.Books.Where(b => bookHits.Contains(b.Id) && b.Recommendations.AsQueryable().Any(Shown))
+                .Select(b => b.Id).ToListAsync();
+            var books = await BookSummaries(db, bookHits.Where(shownBooks.Contains).Take(8).ToList());
+
+            // "Between Two Fires" names a book: books that feel like it are the ones readers recommended
+            // alongside it. "rainy" names a mood: books recommended for the vibes that match it.
+            var normalized = TextNormalizer.NormalizeTitle(query);
+            var named = normalized.Length >= 3
+                ? books.FirstOrDefault(b => TextNormalizer.NormalizeTitle(TextNormalizer.MainTitle(b.Title)) == normalized)
+                : null;
+            var authorNamed = normalized.Length >= 3 && books.Any(b => TextNormalizer.NormalizeAuthor(b.Author) == normalized);
+            var moodBooks = named is not null
+                ? await BooksForVibes(db, await db.Recommendations.Where(r => r.BookId == named.Id).Where(Shown)
+                    .Select(r => r.PostId).Distinct().ToListAsync(), take: 12, exclude: named.Id)
+                : await BooksForVibes(db, ranked.Take(200).ToList(), take: 12);
+
+            return new SearchResultDto(query, await PostSummaries(db, ranked.Take(vibeLimit).ToList()), ranked.Count, moodBooks, books,
+                BooksFirst: named is not null || authorNamed,
+                SimilarTo: named is null ? null : new BookRefDto(named.Id, named.Title, named.Author, named.CoverUrl));
+        });
+
+        // Mood words that find something, with how many vibes each matches, for the search page.
+        api.MapGet("/search/moods", async (VibeShelfDb db, IMemoryCache cache) =>
+            await cache.GetOrCreateAsync("moods", async entry =>
+            {
+                entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(30);
+                var visible = (await VisiblePosts(db).Select(p => p.Id).ToListAsync()).ToHashSet();
+                var moods = new List<MoodDto>();
+                var seen = new HashSet<string>();
+                foreach (var term in MoodTerms)
+                {
+                    var ids = (await SearchIndex.SearchPostsAsync(db, term, 10_000, allWords: true))
+                        .Select(h => h.Id).Where(visible.Contains).Order().ToList();
+                    // "witchy" and "witches" stem alike and find the same vibes; suggest only the first.
+                    if (ids.Count >= 3 && seen.Add(string.Join(',', ids))) moods.Add(new MoodDto(term, ids.Count));
+                }
+                return moods.OrderByDescending(m => m.Count).Take(30).ToList();
+            }));
 
         api.MapGet("/books/{id:int}", async (VibeShelfDb db, int id) =>
         {
@@ -191,6 +253,68 @@ public static class Endpoints
         r => !r.Post!.Over18 && r.Post.Images.Any(i => i.LocalFile != null);
 
     private const int MaxCardImages = 8;
+
+    /// <summary>Candidate mood words for search suggestions; only those that match a few vibes are shown.</summary>
+    private static readonly string[] MoodTerms =
+    [
+        "cozy", "rainy", "autumn", "winter", "summer", "spring", "snow", "ocean", "beach", "island", "lighthouse",
+        "forest", "woods", "mountains", "desert", "jungle", "garden", "cabin", "small town", "village", "city",
+        "night", "dark academia", "gothic", "witchy", "cottagecore", "whimsical", "eerie", "creepy", "spooky",
+        "haunted", "liminal", "melancholy", "dreamy", "nostalgic", "magical", "fairy", "folk horror", "folklore",
+        "mythology", "victorian", "medieval", "space", "cyberpunk", "post-apocalyptic", "romance", "cafe",
+        "bookstore", "library", "road trip", "summer camp", "boarding school", "surreal", "cosmic horror",
+        "pirates", "dragons", "vampires", "ghosts", "witches", "christmas", "halloween", "tropical", "royal",
+        "wilderness", "found family", "hopeful", "lonely", "chaotic", "peaceful",
+    ];
+
+    /// <summary>Books recommended for the given vibes, most matching vibes first.</summary>
+    private static async Task<List<MoodBookDto>> BooksForVibes(VibeShelfDb db, List<string> postIds, int take, int? exclude = null)
+    {
+        if (postIds.Count == 0) return [];
+        var counts = (await db.Recommendations.Where(r => postIds.Contains(r.PostId) && r.BookId != exclude)
+                .Select(r => new { r.BookId, r.PostId }).ToListAsync())
+            .GroupBy(r => r.BookId)
+            .Select(g => new { BookId = g.Key, Vibes = g.Select(r => r.PostId).Distinct().Count(), Mentions = g.Count() })
+            // With plenty of matching vibes, one stray recommendation isn't a mood match.
+            .Where(b => postIds.Count < 5 || b.Vibes >= 2)
+            .OrderByDescending(b => b.Vibes).ThenByDescending(b => b.Mentions)
+            .Take(take)
+            .ToList();
+        var summaries = (await BookSummaries(db, counts.Select(c => c.BookId).ToList())).ToDictionary(b => b.Id);
+        return counts.Where(c => summaries.ContainsKey(c.BookId)).Select(c => new MoodBookDto(summaries[c.BookId], c.Vibes)).ToList();
+    }
+
+    /// <summary>Book cards in the order of <paramref name="ids"/>, with counts and vibe thumbnails.</summary>
+    private static async Task<List<BookSummaryDto>> BookSummaries(VibeShelfDb db, List<int> ids)
+    {
+        var rows = await db.Books.Where(b => ids.Contains(b.Id))
+            .Select(b => new
+            {
+                Book = b,
+                PostCount = b.Recommendations.AsQueryable().Where(Shown).Select(r => r.PostId).Distinct().Count(),
+                MentionCount = b.Recommendations.AsQueryable().Count(Shown),
+            })
+            .ToDictionaryAsync(r => r.Book.Id);
+
+        // First image of each post the book was recommended for.
+        var vibeImages = (await db.Recommendations.Where(r => ids.Contains(r.BookId)).Where(Shown)
+                .Select(r => new
+                {
+                    r.BookId,
+                    File = r.Post!.Images.Where(i => i.LocalFile != null).OrderBy(i => i.Position).Select(i => i.LocalFile).FirstOrDefault(),
+                })
+                .ToListAsync())
+            .Where(x => x.File != null)
+            .GroupBy(x => x.BookId)
+            .ToDictionary(g => g.Key, g => g.Select(x => $"/images/{x.File}").Distinct().Take(4).ToList());
+
+        return ids.Where(rows.ContainsKey).Select(id =>
+        {
+            var r = rows[id];
+            return new BookSummaryDto(r.Book.Id, r.Book.Title, r.Book.Author, CoverUrl(r.Book.CoverId), r.Book.FirstPublishYear,
+                r.PostCount, r.MentionCount, vibeImages.GetValueOrDefault(id) ?? []);
+        }).ToList();
+    }
 
     private static async Task<List<PostSummaryDto>> PostSummaries(VibeShelfDb db, List<string> ids)
     {

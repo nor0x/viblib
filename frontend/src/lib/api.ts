@@ -106,6 +106,31 @@ export interface Stats {
 	lastIngestedAt: string | null;
 }
 
+export interface MoodBook {
+	book: BookSummary;
+	/** How many of the matching vibes this book was recommended for. */
+	matchingVibes: number;
+}
+
+export interface SearchResult {
+	query: string;
+	vibes: PostSummary[];
+	vibeCount: number;
+	/** Books recommended for the matching vibes ("books that feel like …"). */
+	moodBooks: MoodBook[];
+	/** Books whose title or author matches. */
+	books: BookSummary[];
+	/** The query names a book or author, so title matches lead. */
+	booksFirst: boolean;
+	/** The book the query names; moodBooks are then the books recommended alongside it. */
+	similarTo: BookRef | null;
+}
+
+export interface Mood {
+	term: string;
+	count: number;
+}
+
 type Fetch = typeof fetch;
 
 export class ApiError extends Error {
@@ -137,7 +162,9 @@ export const api = {
 	randomPost: (f: Fetch) => get<{ id: string }>(f, '/posts/random'),
 	books: (f: Fetch, params: { q?: string | null; sort?: string | null; page?: number }) =>
 		get<PagedResult<BookSummary>>(f, '/books', params),
-	book: (f: Fetch, id: number) => get<BookDetail>(f, `/books/${id}`)
+	book: (f: Fetch, id: number) => get<BookDetail>(f, `/books/${id}`),
+	search: (f: Fetch, q: string, vibes?: number) => get<SearchResult>(f, '/search', { q, vibes }),
+	moods: (f: Fetch) => get<Mood[]>(f, '/search/moods')
 };
 
 export function redditCommentUrl(permalink: string, commentId: string) {

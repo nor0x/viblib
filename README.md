@@ -131,6 +131,21 @@ For the first fill, run **Ingest** manually with `after` set to a past date (for
 Each run uploads what it finished within its time limit, so re-run it (or let the schedule
 continue) until the summary shows no posts waiting for extraction.
 
+## Search
+
+`/search` finds vibes, books and moods in one place. It's backed by SQLite FTS5 tables
+(`PostSearch`, `BookSearch`) with Porter stemming and prefix matching, so "autum" finds autumn and
+"rainy" also finds rain. The ingest pipeline rebuilds the index at the end of every command (or run
+`index`).
+
+- **Vibes** are matched on title, genre flair, description and image captions, ranked by relevance
+  with a nudge for upvotes. Comments are left out: "rain" appears in the comments of 8× as many
+  posts as it describes.
+- **Books that feel like …**: for a mood, the books recommended for the matching vibes. For a book
+  title, the books recommended alongside it in the same threads.
+- **Books** whose title or author contains every word of the query.
+- **Mood suggestions** (`/api/search/moods`) list only mood words that match at least 3 vibes.
+
 ## API
 
 | Endpoint | |
@@ -142,6 +157,8 @@ continue) until the summary shows no posts waiting for extraction.
 | `GET /api/posts/random` | a random post that has recommendations |
 | `GET /api/books?q=&sort=popular\|mentions\|title&page=` | books by number of vibes |
 | `GET /api/books/{id}` | a book and every vibe it was recommended for |
+| `GET /api/search?q=&vibes=` | vibes, "books that feel like", and title/author matches |
+| `GET /api/search/moods` | mood words with how many vibes each matches |
 
 Books in a post are ranked by votes: each mentioning comment counts once, plus its upvotes.
 

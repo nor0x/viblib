@@ -20,6 +20,7 @@
 	}
 
 	const isBooks = $derived(page.url.pathname.startsWith('/books'));
+	const isSearch = $derived(page.url.pathname.startsWith('/search'));
 </script>
 
 <svelte:head>
@@ -39,9 +40,16 @@
 			<span>Vibe Shelf</span>
 		</a>
 		<nav>
-			<a href="/" class:active={!isBooks}>Vibes</a>
+			<a href="/" class:active={!isBooks && !isSearch}>Vibes</a>
 			<a href="/books" class:active={isBooks}>Books</a>
 		</nav>
+		<a class="btn search" class:active={isSearch} href="/search" aria-label="Search">
+			<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+				<circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2" />
+				<path d="m15.5 15.5 5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+			</svg>
+			<span class="label">Search</span>
+		</a>
 		<button class="btn surprise" onclick={surprise} disabled={shuffling} aria-label="Surprise me: open a random vibe">
 			<span aria-hidden="true">✦</span> <span class="label">Surprise me</span>
 		</button>
@@ -110,8 +118,12 @@
 		font-size: 13px;
 		text-align: center;
 	}
-	.surprise {
+	.surprise,
+	.search {
 		white-space: nowrap;
+	}
+	.search.active {
+		border-color: var(--accent);
 	}
 	@media (max-width: 560px) {
 		.bar {
@@ -123,10 +135,12 @@
 	}
 	/* Narrow phones: the shuffle button becomes an icon so the header stays on one line. */
 	@media (max-width: 400px) {
-		.surprise .label {
+		.surprise .label,
+		.search .label {
 			display: none;
 		}
-		.surprise {
+		.surprise,
+		.search {
 			padding: 8px 12px;
 		}
 		nav a {

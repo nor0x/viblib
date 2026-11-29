@@ -17,6 +17,7 @@ builder.Services.AddDbContext<VibeShelfDb>(o => o
     .UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking));
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase);
 builder.Services.AddProblemDetails();
+builder.Services.AddMemoryCache();
 
 var app = builder.Build();
 
