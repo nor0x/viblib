@@ -3,7 +3,6 @@
 	import { page } from '$app/state';
 	import PostCard from '#lib/components/PostCard.svelte';
 	import Pager from '#lib/components/Pager.svelte';
-	import NsfwToggle from '#lib/components/NsfwToggle.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -66,10 +65,6 @@
 			{f.name} <span>{f.count}</span>
 		</button>
 	{/each}
-</section>
-
-<section class="container nsfw-row">
-	<NsfwToggle />
 </section>
 
 <section class="container">
@@ -150,11 +145,8 @@
 		display: flex;
 		gap: 6px;
 		overflow-x: auto;
-		padding-bottom: 8px;
+		padding-bottom: 18px;
 		scrollbar-width: none;
-	}
-	.nsfw-row {
-		padding-bottom: 16px;
 	}
 	.chip-btn {
 		flex: none;

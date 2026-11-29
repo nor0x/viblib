@@ -9,6 +9,16 @@ namespace VibeShelf.Core.Pipeline;
 public record SyncOptions(string Subreddit, DateTimeOffset After, DateTimeOffset Before, int MinComments, int? MaxPosts);
 
 /// <summary>
+/// How the covers stage paces Open Library: a few workers with a gap between requests, and on a
+/// 429 a pause that starts at <see cref="FirstBackoff"/> and doubles up to <see cref="MaxBackoff"/>.
+/// </summary>
+public sealed record CoverPacing(int Workers, TimeSpan Gap, TimeSpan FirstBackoff, TimeSpan MaxBackoff)
+{
+    /// <summary>About two covers a second; at most ~7,000 in an hour without refusals.</summary>
+    public static readonly CoverPacing Default = new(2, TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(10));
+}
+
+/// <summary>
 /// The ingestion pipeline. Each stage is idempotent and only picks up work that is still
 /// pending, so stages can be run separately, re-run after a crash, or scheduled.
 /// </summary>
@@ -209,57 +219,157 @@ public class PipelineRunner(
     /// <summary>
     /// Stage 5: cache Open Library covers locally. covers.openlibrary.org redirects to
     /// archive.org, which is often slow; serving our own copy keeps the shelf snappy.
+    ///
+    /// Open Library answers bursts with 429 Too Many Requests: fired 8 at a time, about 1,500 covers
+    /// got through and the remaining 13,000 requests all failed within minutes. So this asks at a
+    /// steady pace, and on a 429 everyone pauses for as long as the server says (or an increasing
+    /// backoff), the cover goes back in the queue, and the stage gives up for this run only when the
+    /// server still refuses at the longest pause. Most-recommended books go first.
     /// </summary>
-    public async Task<int> DownloadCoversAsync(int concurrency, CancellationToken ct)
+    public async Task<int> DownloadCoversAsync(CancellationToken ct, CoverPacing? pacing = null)
     {
+        pacing ??= CoverPacing.Default;
         Directory.CreateDirectory(paths.Covers);
         List<long> pending;
         await using (var db = dbFactory())
         {
             // Tracked in the database rather than by file, so a fresh machine (CI) with only the
             // database doesn't download every cover again.
-            pending = await db.Books.Where(b => b.CoverId != null && b.CoverCachedAt == null && b.Recommendations.Any())
-                .Select(b => b.CoverId!.Value).Distinct().ToListAsync(ct);
+            pending = (await db.Books.Where(b => b.CoverId != null && b.CoverCachedAt == null && b.Recommendations.Any())
+                    .Select(b => new { CoverId = b.CoverId!.Value, Recommendations = b.Recommendations.Count() })
+                    .ToListAsync(ct))
+                .OrderByDescending(b => b.Recommendations)
+                .Select(b => b.CoverId).Distinct().ToList();
+        }
+        if (pending.Count == 0) return 0;
+
+        // Keyed by popularity rank, so a refused cover goes back to its place at the front instead
+        // of behind everything else (the most-recommended covers are asked for, and refused, first).
+        var queue = new PriorityQueue<long, int>(pending.Select((id, rank) => (id, rank)));
+        var rank = pending.Select((id, i) => (id, i)).ToDictionary(x => x.id, x => x.i);
+        bool Next(out long id)
+        {
+            lock (queue) return queue.TryDequeue(out id, out _);
+        }
+        void Retry(long id)
+        {
+            lock (queue) queue.Enqueue(id, rank[id]);
+        }
+        int Left()
+        {
+            lock (queue) return queue.Count;
+        }
+        var cached = new System.Collections.Concurrent.ConcurrentBag<long>();
+        var noCover = new System.Collections.Concurrent.ConcurrentBag<long>();
+        var ok = 0;
+        var gate = new object();
+        var pauseUntil = DateTimeOffset.MinValue;
+        var pausedAt = DateTimeOffset.MinValue;
+        var backoff = pacing.FirstBackoff;
+        var refusedAtLongestPause = 0;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+
+        async Task Worker()
+        {
+            while (!stop.IsCancellationRequested && Next(out var coverId))
+            {
+                TimeSpan wait;
+                lock (gate) wait = pauseUntil - DateTimeOffset.UtcNow;
+                if (wait > TimeSpan.Zero) await Task.Delay(wait, stop.Token);
+
+                var target = Path.Combine(paths.Covers, DataPaths.CoverFile(coverId));
+                if (File.Exists(target))
+                {
+                    cached.Add(coverId);
+                    continue;
+                }
+                var requestedAt = DateTimeOffset.UtcNow;
+                try
+                {
+                    using var response = await imageHttp.GetAsync($"https://covers.openlibrary.org/b/id/{coverId}-M.jpg", stop.Token);
+                    if (response.StatusCode is System.Net.HttpStatusCode.TooManyRequests or System.Net.HttpStatusCode.ServiceUnavailable)
+                    {
+                        Retry(coverId);
+                        SlowDown(requestedAt, response.Headers.RetryAfter);
+                        continue;
+                    }
+                    if (!response.IsSuccessStatusCode)
+                    {
+                        logger.LogWarning("Cover {CoverId}: HTTP {Status}; trying again next run", coverId, (int)response.StatusCode);
+                        continue;
+                    }
+                    var bytes = await response.Content.ReadAsByteArrayAsync(stop.Token);
+                    if (bytes.Length < 1000)
+                    {
+                        // Open Library's placeholder for ids without an image: there is no cover to get.
+                        noCover.Add(coverId);
+                        continue;
+                    }
+                    await File.WriteAllBytesAsync(target + ".tmp", bytes, stop.Token);
+                    File.Move(target + ".tmp", target, overwrite: true);
+                    cached.Add(coverId);
+                    lock (gate)
+                    {
+                        backoff = pacing.FirstBackoff;
+                        refusedAtLongestPause = 0;
+                    }
+                    var n = Interlocked.Increment(ref ok);
+                    if (n % 200 == 0) logger.LogInformation("Covers: {Ok} downloaded, {Left} to go", n, Left());
+                }
+                catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !stop.IsCancellationRequested)
+                {
+                    logger.LogWarning("Cover {CoverId} failed: {Error}; trying again next run", coverId, ex.Message);
+                }
+                await Task.Delay(pacing.Gap, stop.Token);
+            }
         }
 
-        var cached = new System.Collections.Concurrent.ConcurrentBag<long>();
-        var ok = 0;
+        // Pause every worker: for as long as the server asks, else for a backoff that doubles each time.
+        void SlowDown(DateTimeOffset requestedAt, System.Net.Http.Headers.RetryConditionHeaderValue? retryAfter)
+        {
+            lock (gate)
+            {
+                // A request that was already under way when another worker paused is part of that same
+                // refusal. (Comparing with the pause's end instead fails at the edge: timers wake a
+                // little early, and a fresh refusal then looked "already handled", setting off a burst.)
+                if (requestedAt < pausedAt) return;
+                if (backoff >= pacing.MaxBackoff && ++refusedAtLongestPause >= 3)
+                {
+                    logger.LogWarning("Open Library keeps refusing cover downloads; stopping for this run ({Left} left)", Left());
+                    stop.Cancel();
+                    return;
+                }
+                var asked = retryAfter?.Delta ?? (retryAfter?.Date is { } date ? date - DateTimeOffset.UtcNow : (TimeSpan?)null);
+                var wait = asked is { } a && a > TimeSpan.Zero ? (a < pacing.MaxBackoff ? a : pacing.MaxBackoff) : backoff;
+                pausedAt = DateTimeOffset.UtcNow;
+                pauseUntil = pausedAt + wait;
+                backoff = backoff * 2 < pacing.MaxBackoff ? backoff * 2 : pacing.MaxBackoff;
+                logger.LogInformation("Open Library asked to slow down; pausing covers for {Seconds:0}s", wait.TotalSeconds);
+            }
+        }
+
         try
         {
-            await Parallel.ForEachAsync(pending, new ParallelOptions { MaxDegreeOfParallelism = concurrency, CancellationToken = ct },
-                async (coverId, token) =>
-                {
-                    try
-                    {
-                        var target = Path.Combine(paths.Covers, DataPaths.CoverFile(coverId));
-                        if (File.Exists(target))
-                        {
-                            cached.Add(coverId);
-                            return;
-                        }
-                        var bytes = await imageHttp.GetByteArrayAsync($"https://covers.openlibrary.org/b/id/{coverId}-M.jpg", token);
-                        // Open Library answers unknown ids with a tiny placeholder; keep only real covers.
-                        if (bytes.Length < 1000) return;
-                        await File.WriteAllBytesAsync(target + ".tmp", bytes, token);
-                        File.Move(target + ".tmp", target, overwrite: true);
-                        cached.Add(coverId);
-                        if (Interlocked.Increment(ref ok) % 100 == 0) logger.LogInformation("Covers: {Ok}/{Count}", ok, pending.Count);
-                    }
-                    catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !token.IsCancellationRequested)
-                    {
-                        logger.LogWarning("Cover {CoverId} failed: {Error}", coverId, ex.Message);
-                    }
-                });
+            await Task.WhenAll(Enumerable.Range(0, pacing.Workers).Select(_ => Worker()));
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            // We gave up on Open Library for this run; what's done is kept below.
         }
         finally
         {
             // Record progress even when the run is cancelled.
             await using var db = dbFactory();
-            var ids = cached.ToHashSet();
-            await db.Books.Where(b => b.CoverId != null && ids.Contains(b.CoverId.Value))
+            var done = cached.ToHashSet();
+            await db.Books.Where(b => b.CoverId != null && done.Contains(b.CoverId.Value))
                 .ExecuteUpdateAsync(u => u.SetProperty(b => b.CoverCachedAt, DateTimeOffset.UtcNow), CancellationToken.None);
+            // No image behind the id: forget it, so the site shows a generated cover and later runs
+            // stop asking.
+            var none = noCover.ToHashSet();
+            await db.Books.Where(b => b.CoverId != null && none.Contains(b.CoverId.Value))
+                .ExecuteUpdateAsync(u => u.SetProperty(b => b.CoverId, (long?)null), CancellationToken.None);
         }
-        logger.LogInformation("Covers: {Ok}/{Count} downloaded", ok, pending.Count);
+        logger.LogInformation("Covers: {Ok} downloaded, {None} without an image, {Left} left for the next run", ok, noCover.Count, Left());
         return ok;
     }
 

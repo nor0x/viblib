@@ -43,7 +43,7 @@ Ctrl+C, re-run it, or schedule `run` from cron.
 | `comments` | Fetches each post's full comment tree. Posts under a week old are re-fetched every 12h while their threads are still growing. |
 | `images`   | Downloads every image (Reddit's ≤1080px preview when available) to `data/images`, so the archive survives deleted posts. |
 | `extract`  | Finds book mentions in comments and matches them to Open Library works (see below). |
-| `covers`   | Caches Open Library covers for recommended books in `data/covers`. |
+| `covers`   | Caches Open Library covers for recommended books in `data/covers`, most-recommended first. Open Library rejects bursts, so it downloads about 2 a second and, when told to slow down, pauses as long as asked (or 30 s doubling up to 10 min). Ids that turn out to have no image are dropped, and those books show a generated cover. |
 | `run`      | All of the above, in order. |
 
 **Data source.** Reddit's JSON API returns 403 to unauthenticated server traffic, so posts and
@@ -187,8 +187,8 @@ Ctrl+scroll to zoom, and tap an image to see the books recommended for its vibe.
 | Endpoint | |
 |---|---|
 All list, count and search endpoints hide posts marked NSFW on Reddit unless called with
-`?nsfw=true`. The site sends that when a visitor turns on "Show NSFW vibes" (under the tags on the
-home and search pages), which asks for confirmation the first time.
+`?nsfw=true`. The site sends that everywhere once a visitor turns on "Show NSFW vibes" on the
+search page (under the mood tags), which asks for confirmation the first time.
 
 | `GET /api/stats` | counts |
 | `GET /api/flairs` | post flairs with counts |

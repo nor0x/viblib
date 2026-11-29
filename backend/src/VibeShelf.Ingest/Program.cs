@@ -145,7 +145,7 @@ try
         log.LogInformation("Extracting with {Extractor}", extractor!.Name);
         await runner.ExtractBooksAsync(extractor, force, concurrency, ct);
     }
-    if (command is "run" or "covers") await runner.DownloadCoversAsync(concurrency * 2, ct);
+    if (command is "run" or "covers") await runner.DownloadCoversAsync(ct);
 }
 catch (OperationCanceledException) when (timeLimit.IsCancellationRequested && !cts.IsCancellationRequested)
 {
