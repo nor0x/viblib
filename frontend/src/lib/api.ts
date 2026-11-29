@@ -1,3 +1,6 @@
+import type { BoardImage } from './moodboard.js';
+import { settings } from './settings.svelte.js';
+
 export interface Image {
 	url: string;
 	width: number | null;
@@ -25,6 +28,8 @@ export interface PostSummary {
 	imageCount: number;
 	bookCount: number;
 	topBooks: BookRef[];
+	/** Marked NSFW on Reddit; only returned when the NSFW setting is on. */
+	over18: boolean;
 }
 
 export interface Mention {
@@ -61,6 +66,7 @@ export interface PostDetail {
 	books: PostBook[];
 	extractedAt: string | null;
 	extractedWith: string | null;
+	over18: boolean;
 }
 
 export interface BookSummary {
@@ -147,6 +153,8 @@ async function get<T>(fetch: Fetch, path: string, params?: Record<string, string
 	for (const [key, value] of Object.entries(params ?? {})) {
 		if (value !== null && value !== undefined && value !== '') query.set(key, String(value));
 	}
+	// The viewer's NSFW setting applies to every list, count and search.
+	if (settings.nsfw) query.set('nsfw', 'true');
 	const qs = query.size ? `?${query}` : '';
 	const res = await fetch(`/api${path}${qs}`);
 	if (!res.ok) throw new ApiError(res.status, `${res.status} ${res.statusText} for ${path}`);
@@ -164,7 +172,8 @@ export const api = {
 		get<PagedResult<BookSummary>>(f, '/books', params),
 	book: (f: Fetch, id: number) => get<BookDetail>(f, `/books/${id}`),
 	search: (f: Fetch, q: string, vibes?: number) => get<SearchResult>(f, '/search', { q, vibes }),
-	moods: (f: Fetch) => get<Mood[]>(f, '/search/moods')
+	moods: (f: Fetch) => get<Mood[]>(f, '/search/moods'),
+	moodboard: (f: Fetch) => get<BoardImage[]>(f, '/moodboard')
 };
 
 export function redditCommentUrl(permalink: string, commentId: string) {

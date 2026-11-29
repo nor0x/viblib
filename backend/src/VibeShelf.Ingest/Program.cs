@@ -10,6 +10,7 @@ using VibeShelf.Core.Extraction;
 using VibeShelf.Core.Pipeline;
 using VibeShelf.Core.Search;
 using VibeShelf.Core.Sources;
+using VibeShelf.Ingest;
 
 const string Usage = """
     VibeShelf ingest – pulls r/BooksThatFeelLikeThis posts, images and book recommendations into SQLite.
@@ -25,6 +26,14 @@ const string Usage = """
       covers      cache Open Library cover images for recommended books
       index       rebuild the search index (also done at the end of every command)
 
+    Live site (SFTP; needs MONSTERASP_HOST, MONSTERASP_USERNAME, MONSTERASP_PASSWORD):
+      pull        take the ingest lock and download the live database into the data directory
+      push        upload new images and covers, swap in the database, release the lock
+                  (--files-only / --database-only do half; --force overwrites a newer live database)
+      lock        take the ingest lock without pulling (--force takes over a lock held by another run)
+      unlock      release the ingest lock (--force removes someone else's)
+      These exit with code 3 when another run holds the lock or published in between.
+
     Options:
       --subreddit <name>      default BooksThatFeelLikeThis
       --after <yyyy-mm-dd>    only posts created on/after this date (default: 30 days ago)
@@ -38,6 +47,7 @@ const string Usage = """
       --concurrency <n>       parallel requests for images and Open Library (default 3)
       --time-limit <minutes>  stop cleanly after this long and keep finished work (exit code 0)
       --data <dir>            data directory (default: VIBESHELF_DATA or ./data at the repo root)
+      --owner <name>          who holds the ingest lock (default: VIBESHELF_LOCK_OWNER or local:<machine>)
     """;
 
 var opts = ParseArgs(args);
@@ -48,7 +58,8 @@ if (opts.ContainsKey("help") || opts.ContainsKey("h"))
 }
 
 var command = opts.GetValueOrDefault("_command", "run");
-if (command is not ("run" or "sync" or "comments" or "images" or "extract" or "covers" or "index"))
+if (command is not ("run" or "sync" or "comments" or "images" or "extract" or "covers" or "index"
+    or "pull" or "push" or "lock" or "unlock"))
 {
     Console.Error.WriteLine($"Unknown command '{command}'.\n\n{Usage}");
     return 1;
@@ -61,6 +72,9 @@ using var loggerFactory = LoggerFactory.Create(b => b
     .AddFilter("System.Net.Http", LogLevel.Warning)
     .AddFilter("Microsoft.EntityFrameworkCore", LogLevel.Warning));
 var log = loggerFactory.CreateLogger("ingest");
+
+if (command is "pull" or "push" or "lock" or "unlock")
+    return await LiveSiteCommandAsync();
 
 var dbOptions = VibeShelfDb.SqliteOptions(paths.Database);
 await using (var db = new VibeShelfDb(dbOptions))
@@ -96,6 +110,21 @@ var force = opts.ContainsKey("force");
 var concurrency = int.Parse(opts.GetValueOrDefault("concurrency", "3"));
 log.LogInformation("Data directory: {Root}", paths.Root);
 
+// Check the extractor settings before any stage runs, not an hour in when extraction starts.
+IBookExtractor? extractor = null;
+if (command is "run" or "extract")
+{
+    try
+    {
+        extractor = CreateExtractor(opts.GetValueOrDefault("extractor", "auto"), opts.GetValueOrDefault("model"));
+    }
+    catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+    {
+        log.LogError("{Message}", ex.Message);
+        return 1;
+    }
+}
+
 try
 {
     if (command is "run" or "sync")
@@ -113,8 +142,7 @@ try
     if (command is "run" or "images") await runner.DownloadImagesAsync(concurrency * 2, ct);
     if (command is "run" or "extract")
     {
-        var extractor = CreateExtractor(opts.GetValueOrDefault("extractor", "auto"), opts.GetValueOrDefault("model"));
-        log.LogInformation("Extracting with {Extractor}", extractor.Name);
+        log.LogInformation("Extracting with {Extractor}", extractor!.Name);
         await runner.ExtractBooksAsync(extractor, force, concurrency, ct);
     }
     if (command is "run" or "covers") await runner.DownloadCoversAsync(concurrency * 2, ct);
@@ -160,6 +188,57 @@ async Task FinalizeDatabaseAsync()
     await using var db = new VibeShelfDb(dbOptions);
     await db.Database.ExecuteSqlRawAsync("PRAGMA wal_checkpoint(TRUNCATE);");
     await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=DELETE;");
+}
+
+// pull / push / lock / unlock: move data between this machine and the live site.
+async Task<int> LiveSiteCommandAsync()
+{
+    if (LiveSiteOptions.FromEnvironment() is not { } site)
+    {
+        log.LogError("Set MONSTERASP_HOST, MONSTERASP_USERNAME and MONSTERASP_PASSWORD (e.g. in .env) to reach the live site.");
+        return 1;
+    }
+    var live = new LiveSite(site, paths, loggerFactory.CreateLogger<LiveSite>());
+    var owner = opts.GetValueOrDefault("owner") ?? LiveSite.DefaultOwner;
+    var force = opts.ContainsKey("force");
+    try
+    {
+        switch (command)
+        {
+            case "lock":
+                live.Lock(owner, force);
+                break;
+            case "unlock":
+                live.Unlock(owner, force);
+                break;
+            case "pull":
+                live.Lock(owner, force);
+                live.PullDatabase();
+                break;
+            case "push":
+                if (!opts.ContainsKey("database-only"))
+                    await live.PushFilesAsync(int.Parse(opts.GetValueOrDefault("concurrency", "4")), CancellationToken.None);
+                if (!opts.ContainsKey("files-only"))
+                {
+                    await live.PushDatabaseAsync(force, CancellationToken.None);
+                    live.Unlock(owner);
+                }
+                break;
+        }
+        return 0;
+    }
+    catch (LiveSiteConflictException ex)
+    {
+        log.LogWarning("{Message}", ex.Message);
+        return 3;
+    }
+    // Missing pull, wrong password, host unreachable: a clear message, not a stack trace.
+    catch (Exception ex) when (ex is InvalidOperationException or Renci.SshNet.Common.SshException
+                                   or System.Net.Sockets.SocketException or IOException)
+    {
+        log.LogError("{Command} failed: {Message}", command, ex.Message);
+        return 1;
+    }
 }
 
 IBookExtractor CreateExtractor(string name, string? model)

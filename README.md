@@ -117,6 +117,29 @@ Two GitHub Actions workflows, sharing `.github/scripts/sftp.sh`:
   If that last step fails, run **Ingest** again with `continue_run` set to the failed run's ID. It
   continues from that run's database instead of redoing the work.
 
+### Running the ingest from your own machine
+
+`scripts/ingest-live.sh` (macOS/Linux) and `scripts/ingest-live.ps1` (Windows) do what the Ingest
+workflow does, without the 6-hour job limit, which helps for big backfills. They download the live
+database, run the pipeline with your options, upload new images and covers, and swap the database
+in:
+
+```bash
+cp .env.example .env    # fill in the MonsterASP login and OPENAI_API_KEY
+scripts/ingest-live.sh --after 2025-01-01 --min-comments 50 --time-limit 240
+```
+
+The work happens in `data-live/` (not committed), and Ctrl+C stops cleanly. Two safeguards keep
+local runs and the scheduled workflow from overwriting each other:
+
+- **Lock**: `pull` takes `App_Data/ingest.lock` on the server. While anyone holds it, other runs
+  skip instead of starting. A crashed run's lock expires after 8 hours, or you can clear it with
+  `dotnet run --project backend/src/VibeShelf.Ingest -- unlock --force`.
+- **Version check**: every `push` writes a new `App_Data/data-version`. A push refuses (exit 3) if
+  the version changed since its `pull`, i.e. if someone else published in between.
+
+The same `pull` / `push` commands (`push --files-only` / `--database-only`) run in the workflow.
+
 On the server everything lives in `/wwwroot/App_Data` (`DataDirectory` in `appsettings.Production.json`).
 
 Configure in the repository settings:
@@ -163,6 +186,10 @@ Ctrl+scroll to zoom, and tap an image to see the books recommended for its vibe.
 
 | Endpoint | |
 |---|---|
+All list, count and search endpoints hide posts marked NSFW on Reddit unless called with
+`?nsfw=true`. The site sends that when a visitor turns on "Show NSFW vibes" (under the tags on the
+home and search pages), which asks for confirmation the first time.
+
 | `GET /api/stats` | counts |
 | `GET /api/flairs` | post flairs with counts |
 | `GET /api/posts?q=&flair=&sort=top\|books\|discussed\|new&page=` | vibe grid |

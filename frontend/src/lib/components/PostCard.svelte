@@ -16,6 +16,7 @@
 	<a class="body" href="/vibes/{post.id}">
 		<h3>{post.title}</h3>
 		<div class="meta">
+			{#if post.over18}<span class="chip nsfw" title="Marked NSFW on Reddit">NSFW</span>{/if}
 			{#if post.flair && post.flair !== 'None/Any'}<span class="chip">{post.flair}</span>{/if}
 			<span class="muted">▲ {post.score.toLocaleString()}</span>
 			<span class="muted">{post.bookCount} book{post.bookCount === 1 ? '' : 's'}</span>
@@ -63,6 +64,10 @@
 		align-items: center;
 		gap: 10px;
 		font-size: 13px;
+	}
+	.nsfw {
+		background: #b3261e;
+		color: #fff;
 	}
 	.books {
 		display: flex;

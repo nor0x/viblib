@@ -1,5 +1,9 @@
 # data produced by the ingest pipeline
 /data/
+/data-live/
+
+# local secrets for scripts/ingest-live.*
+.env
 
 # .NET
 bin/

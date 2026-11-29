@@ -2,6 +2,7 @@
 	import { goto } from '$app/navigation';
 	import BookCover from '#lib/components/BookCover.svelte';
 	import PostCard from '#lib/components/PostCard.svelte';
+	import NsfwToggle from '#lib/components/NsfwToggle.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -67,6 +68,9 @@
 				</a>
 			{/each}
 		</div>
+		<div class="nsfw-row"><NsfwToggle /></div>
+	{:else}
+		<div class="nsfw-row"><NsfwToggle /></div>
 	{/if}
 </section>
 
@@ -178,6 +182,9 @@
 	}
 	.mood:hover {
 		border-color: var(--accent);
+	}
+	.nsfw-row {
+		margin-top: 14px;
 	}
 	.section {
 		padding-top: 28px;

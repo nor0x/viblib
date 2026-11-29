@@ -12,13 +12,13 @@ public record ImageDto(string Url, int? Width, int? Height, string? Caption);
 public record BookRefDto(int Id, string Title, string? Author, string? CoverUrl);
 public record PostSummaryDto(
     string Id, string Title, string? Flair, int Score, int NumComments, DateTimeOffset CreatedUtc,
-    ImageDto Cover, IReadOnlyList<ImageDto> Images, int ImageCount, int BookCount, IReadOnlyList<BookRefDto> TopBooks);
+    ImageDto Cover, IReadOnlyList<ImageDto> Images, int ImageCount, int BookCount, IReadOnlyList<BookRefDto> TopBooks, bool Over18);
 public record MentionDto(string CommentId, string? Author, int Score, string Body, string MentionText, double Confidence, string Extractor);
 public record PostBookDto(BookRefDto Book, int? FirstPublishYear, string? OpenLibraryUrl, int Mentions, int Votes, double Confidence, IReadOnlyList<MentionDto> Comments);
 public record PostDetailDto(
     string Id, string Title, string? Author, string? Flair, string? SelfText, int Score, int NumComments,
     DateTimeOffset CreatedUtc, string Permalink, IReadOnlyList<ImageDto> Images, IReadOnlyList<PostBookDto> Books,
-    DateTimeOffset? ExtractedAt, string? ExtractedWith);
+    DateTimeOffset? ExtractedAt, string? ExtractedWith, bool Over18);
 public record BookSummaryDto(int Id, string Title, string? Author, string? CoverUrl, int? FirstPublishYear, int PostCount, int MentionCount, IReadOnlyList<string> VibeImages);
 public record BookPostDto(PostSummaryDto Post, IReadOnlyList<MentionDto> Mentions);
 public record BookDetailDto(int Id, string Title, string? Author, string? CoverUrl, int? FirstPublishYear, string? OpenLibraryUrl, int MentionCount, IReadOnlyList<BookPostDto> Posts);
@@ -43,26 +43,30 @@ public static class Endpoints
         _paths = paths;
         var api = app.MapGroup("/api");
 
-        api.MapGet("/stats", async (VibeShelfDb db) => new StatsDto(
-            await VisiblePosts(db).CountAsync(),
+        api.MapGet("/stats", async (VibeShelfDb db, bool? nsfw) =>
+        {
+            var shown = Shown(nsfw == true);
+            return new StatsDto(
+            await VisiblePosts(db, nsfw == true).CountAsync(),
             await db.PostImages.CountAsync(i => i.LocalFile != null),
             await db.Comments.CountAsync(),
-            await db.Books.CountAsync(b => b.Recommendations.AsQueryable().Any(Shown)),
+            await db.Books.CountAsync(b => b.Recommendations.AsQueryable().Any(shown)),
             await db.Recommendations.CountAsync(),
-            await db.Posts.MaxAsync(p => (DateTimeOffset?)p.IngestedAt)));
+            await db.Posts.MaxAsync(p => (DateTimeOffset?)p.IngestedAt));
+        });
 
-        api.MapGet("/flairs", async (VibeShelfDb db) =>
-            (await VisiblePosts(db).Where(p => p.Flair != null && p.Flair != "None/Any")
+        api.MapGet("/flairs", async (VibeShelfDb db, bool? nsfw) =>
+            (await VisiblePosts(db, nsfw == true).Where(p => p.Flair != null && p.Flair != "None/Any")
                 .GroupBy(p => p.Flair!)
                 .Select(g => new FlairDto(g.Key, g.Count()))
                 .ToListAsync())
             .OrderByDescending(f => f.Count).ToList());
 
-        api.MapGet("/posts", async (VibeShelfDb db, string? q, string? flair, string? sort, int? page, int? pageSize) =>
+        api.MapGet("/posts", async (VibeShelfDb db, string? q, string? flair, string? sort, int? page, int? pageSize, bool? nsfw) =>
         {
             var size = Math.Clamp(pageSize ?? 24, 1, 100);
             var p = Math.Max(page ?? 1, 1);
-            var query = VisiblePosts(db);
+            var query = VisiblePosts(db, nsfw == true);
             List<string>? ranked = null;
             if (!string.IsNullOrWhiteSpace(q))
             {
@@ -88,9 +92,9 @@ public static class Endpoints
             return new PagedResult<PostSummaryDto>(await PostSummaries(db, ids), total, p, size);
         });
 
-        api.MapGet("/posts/random", async (VibeShelfDb db) =>
+        api.MapGet("/posts/random", async (VibeShelfDb db, bool? nsfw) =>
         {
-            var id = await VisiblePosts(db).Where(p => p.Recommendations.Any())
+            var id = await VisiblePosts(db, nsfw == true).Where(p => p.Recommendations.Any())
                 .OrderBy(_ => EF.Functions.Random()).Select(p => p.Id).FirstOrDefaultAsync();
             return id is null ? Results.NotFound() : Results.Ok(new { id });
         });
@@ -133,14 +137,15 @@ public static class Endpoints
             return Results.Ok(new PostDetailDto(
                 post.Id, post.Title, post.Author, post.Flair, post.SelfText, post.Score, post.NumComments, post.CreatedUtc,
                 post.Permalink, post.Images.Where(i => i.DownloadError == null).Select(ToImage).ToList(), books,
-                post.ExtractedAt, post.ExtractedWith));
+                post.ExtractedAt, post.ExtractedWith, post.Over18));
         });
 
-        api.MapGet("/books", async (VibeShelfDb db, string? q, string? sort, int? page, int? pageSize) =>
+        api.MapGet("/books", async (VibeShelfDb db, string? q, string? sort, int? page, int? pageSize, bool? nsfw) =>
         {
+            var shown = Shown(nsfw == true);
             var size = Math.Clamp(pageSize ?? 30, 1, 100);
             var p = Math.Max(page ?? 1, 1);
-            var query = db.Books.Where(b => b.Recommendations.AsQueryable().Any(Shown));
+            var query = db.Books.Where(b => b.Recommendations.AsQueryable().Any(shown));
             if (!string.IsNullOrWhiteSpace(q))
             {
                 var ranked = (await SearchIndex.SearchBooksAsync(db, q, 2000)).Select(h => int.Parse(h.Id)).ToList();
@@ -149,25 +154,26 @@ public static class Endpoints
                 {
                     var matching = (await query.Select(b => b.Id).ToListAsync()).ToHashSet();
                     var pageIds = ranked.Where(matching.Contains).Skip((p - 1) * size).Take(size).ToList();
-                    return new PagedResult<BookSummaryDto>(await BookSummaries(db, pageIds), matching.Count, p, size);
+                    return new PagedResult<BookSummaryDto>(await BookSummaries(db, pageIds, nsfw == true), matching.Count, p, size);
                 }
             }
             query = sort switch
             {
                 "title" => query.OrderBy(b => b.Title),
-                "mentions" => query.OrderByDescending(b => b.Recommendations.AsQueryable().Count(Shown)),
-                _ => query.OrderByDescending(b => b.Recommendations.AsQueryable().Where(Shown).Select(r => r.PostId).Distinct().Count())
-                    .ThenByDescending(b => b.Recommendations.AsQueryable().Count(Shown)),
+                "mentions" => query.OrderByDescending(b => b.Recommendations.AsQueryable().Count(shown)),
+                _ => query.OrderByDescending(b => b.Recommendations.AsQueryable().Where(shown).Select(r => r.PostId).Distinct().Count())
+                    .ThenByDescending(b => b.Recommendations.AsQueryable().Count(shown)),
             };
             var total = await query.CountAsync();
             var ids = await query.Skip((p - 1) * size).Take(size).Select(b => b.Id).ToListAsync();
-            return new PagedResult<BookSummaryDto>(await BookSummaries(db, ids), total, p, size);
+            return new PagedResult<BookSummaryDto>(await BookSummaries(db, ids, nsfw == true), total, p, size);
         });
 
         // One query for the search page: matching vibes, the books recommended for them (searching
         // a mood finds books whose titles have nothing to do with it), and title/author matches.
-        api.MapGet("/search", async (VibeShelfDb db, string? q, int? vibes) =>
+        api.MapGet("/search", async (VibeShelfDb db, string? q, int? vibes, bool? nsfw) =>
         {
+            var shown = Shown(nsfw == true);
             // "Show more" asks for a bigger list rather than a next page, so the order never shifts.
             var vibeLimit = Math.Clamp(vibes ?? 24, 1, 240);
             var query = (q ?? "").Trim();
@@ -175,7 +181,7 @@ public static class Endpoints
 
             var hits = await SearchIndex.SearchPostsAsync(db, query, 500);
             var hitIds = hits.Select(h => h.Id).ToList();
-            var scores = await VisiblePosts(db).Where(p => hitIds.Contains(p.Id))
+            var scores = await VisiblePosts(db, nsfw == true).Where(p => hitIds.Contains(p.Id))
                 .Select(p => new { p.Id, p.Score }).ToDictionaryAsync(p => p.Id, p => p.Score);
             // bm25 is negative, lower is better. Upvotes nudge strong matches on loved posts up.
             var ranked = hits.Where(h => scores.ContainsKey(h.Id))
@@ -183,9 +189,9 @@ public static class Endpoints
                 .Select(h => h.Id).ToList();
 
             var bookHits = (await SearchIndex.SearchBooksAsync(db, query, 50)).Select(h => int.Parse(h.Id)).ToList();
-            var shownBooks = await db.Books.Where(b => bookHits.Contains(b.Id) && b.Recommendations.AsQueryable().Any(Shown))
+            var shownBooks = await db.Books.Where(b => bookHits.Contains(b.Id) && b.Recommendations.AsQueryable().Any(shown))
                 .Select(b => b.Id).ToListAsync();
-            var books = await BookSummaries(db, bookHits.Where(shownBooks.Contains).Take(8).ToList());
+            var books = await BookSummaries(db, bookHits.Where(shownBooks.Contains).Take(8).ToList(), nsfw == true);
 
             // "Between Two Fires" names a book: books that feel like it are the ones readers recommended
             // alongside it. "rainy" names a mood: books recommended for the vibes that match it.
@@ -195,9 +201,9 @@ public static class Endpoints
                 : null;
             var authorNamed = normalized.Length >= 3 && books.Any(b => TextNormalizer.NormalizeAuthor(b.Author) == normalized);
             var moodBooks = named is not null
-                ? await BooksForVibes(db, await db.Recommendations.Where(r => r.BookId == named.Id).Where(Shown)
-                    .Select(r => r.PostId).Distinct().ToListAsync(), take: 12, exclude: named.Id)
-                : await BooksForVibes(db, ranked.Take(200).ToList(), take: 12);
+                ? await BooksForVibes(db, await db.Recommendations.Where(r => r.BookId == named.Id).Where(shown)
+                    .Select(r => r.PostId).Distinct().ToListAsync(), take: 12, nsfw == true, exclude: named.Id)
+                : await BooksForVibes(db, ranked.Take(200).ToList(), take: 12, nsfw == true);
 
             return new SearchResultDto(query, await PostSummaries(db, ranked.Take(vibeLimit).ToList()), ranked.Count, moodBooks, books,
                 BooksFirst: named is not null || authorNamed,
@@ -205,9 +211,9 @@ public static class Endpoints
         });
 
         // The moodboard tiles these endlessly, so a random sample is plenty and keeps the payload small.
-        api.MapGet("/moodboard", async (VibeShelfDb db, int? count) =>
+        api.MapGet("/moodboard", async (VibeShelfDb db, int? count, bool? nsfw) =>
             (await db.PostImages
-                .Where(i => i.LocalFile != null && !i.Post!.Over18)
+                .Where(i => i.LocalFile != null && (nsfw == true || !i.Post!.Over18))
                 .OrderBy(_ => EF.Functions.Random())
                 .Take(Math.Clamp(count ?? 1500, 50, 3000))
                 .Select(i => new { i.PostId, i.Post!.Title, i.LocalFile, i.Width, i.Height })
@@ -224,11 +230,11 @@ public static class Endpoints
         });
 
         // Mood words that find something, with how many vibes each matches, for the search page.
-        api.MapGet("/search/moods", async (VibeShelfDb db, IMemoryCache cache) =>
-            await cache.GetOrCreateAsync("moods", async entry =>
+        api.MapGet("/search/moods", async (VibeShelfDb db, IMemoryCache cache, bool? nsfw) =>
+            await cache.GetOrCreateAsync(nsfw == true ? "moods-nsfw" : "moods", async entry =>
             {
                 entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(30);
-                var visible = (await VisiblePosts(db).Select(p => p.Id).ToListAsync()).ToHashSet();
+                var visible = (await VisiblePosts(db, nsfw == true).Select(p => p.Id).ToListAsync()).ToHashSet();
                 var moods = new List<MoodDto>();
                 var seen = new HashSet<string>();
                 foreach (var term in MoodTerms)
@@ -241,11 +247,11 @@ public static class Endpoints
                 return moods.OrderByDescending(m => m.Count).Take(30).ToList();
             }));
 
-        api.MapGet("/books/{id:int}", async (VibeShelfDb db, int id) =>
+        api.MapGet("/books/{id:int}", async (VibeShelfDb db, int id, bool? nsfw) =>
         {
             var book = await db.Books.FirstOrDefaultAsync(b => b.Id == id);
             if (book is null) return Results.NotFound();
-            var recs = await db.Recommendations.Where(r => r.BookId == id)
+            var recs = await db.Recommendations.Where(r => r.BookId == id).Where(Shown(nsfw == true))
                 .Select(r => new { r.PostId, r.CommentId, r.Comment!.Author, r.Comment.Score, r.Comment.Body, r.MentionText, r.Confidence, r.Extractor })
                 .ToListAsync();
             var postIds = recs.Select(r => r.PostId).Distinct().ToList();
@@ -261,16 +267,22 @@ public static class Endpoints
         });
     }
 
-    /// <summary>Posts that have at least one image we could download.</summary>
-    private static IQueryable<Post> VisiblePosts(VibeShelfDb db) =>
-        db.Posts.Where(p => !p.Over18 && p.Images.Any(i => i.LocalFile != null));
+    /// <summary>Posts that have at least one image we could download; NSFW ones only when asked for (?nsfw=true).</summary>
+    private static IQueryable<Post> VisiblePosts(VibeShelfDb db, bool nsfw) =>
+        db.Posts.Where(p => (nsfw || !p.Over18) && p.Images.Any(i => i.LocalFile != null));
 
     /// <summary>
     /// Recommendations made under a visible post. Book counts only include these, so a book page
     /// never claims more vibes or mentions than it shows (e.g. posts whose images were deleted on Reddit).
     /// </summary>
-    private static readonly Expression<Func<Recommendation, bool>> Shown =
+    /// <remarks>Assign to a local before use: EF can translate a captured expression, not a method call inside a query.</remarks>
+    private static Expression<Func<Recommendation, bool>> Shown(bool nsfw) => nsfw ? ShownAll : ShownSafe;
+
+    private static readonly Expression<Func<Recommendation, bool>> ShownSafe =
         r => !r.Post!.Over18 && r.Post.Images.Any(i => i.LocalFile != null);
+
+    private static readonly Expression<Func<Recommendation, bool>> ShownAll =
+        r => r.Post!.Images.Any(i => i.LocalFile != null);
 
     private const int MaxCardImages = 8;
 
@@ -288,7 +300,7 @@ public static class Endpoints
     ];
 
     /// <summary>Books recommended for the given vibes, most matching vibes first.</summary>
-    private static async Task<List<MoodBookDto>> BooksForVibes(VibeShelfDb db, List<string> postIds, int take, int? exclude = null)
+    private static async Task<List<MoodBookDto>> BooksForVibes(VibeShelfDb db, List<string> postIds, int take, bool nsfw, int? exclude = null)
     {
         if (postIds.Count == 0) return [];
         var counts = (await db.Recommendations.Where(r => postIds.Contains(r.PostId) && r.BookId != exclude)
@@ -300,24 +312,25 @@ public static class Endpoints
             .OrderByDescending(b => b.Vibes).ThenByDescending(b => b.Mentions)
             .Take(take)
             .ToList();
-        var summaries = (await BookSummaries(db, counts.Select(c => c.BookId).ToList())).ToDictionary(b => b.Id);
+        var summaries = (await BookSummaries(db, counts.Select(c => c.BookId).ToList(), nsfw)).ToDictionary(b => b.Id);
         return counts.Where(c => summaries.ContainsKey(c.BookId)).Select(c => new MoodBookDto(summaries[c.BookId], c.Vibes)).ToList();
     }
 
     /// <summary>Book cards in the order of <paramref name="ids"/>, with counts and vibe thumbnails.</summary>
-    private static async Task<List<BookSummaryDto>> BookSummaries(VibeShelfDb db, List<int> ids)
+    private static async Task<List<BookSummaryDto>> BookSummaries(VibeShelfDb db, List<int> ids, bool nsfw)
     {
+        var shown = Shown(nsfw);
         var rows = await db.Books.Where(b => ids.Contains(b.Id))
             .Select(b => new
             {
                 Book = b,
-                PostCount = b.Recommendations.AsQueryable().Where(Shown).Select(r => r.PostId).Distinct().Count(),
-                MentionCount = b.Recommendations.AsQueryable().Count(Shown),
+                PostCount = b.Recommendations.AsQueryable().Where(shown).Select(r => r.PostId).Distinct().Count(),
+                MentionCount = b.Recommendations.AsQueryable().Count(shown),
             })
             .ToDictionaryAsync(r => r.Book.Id);
 
         // First image of each post the book was recommended for.
-        var vibeImages = (await db.Recommendations.Where(r => ids.Contains(r.BookId)).Where(Shown)
+        var vibeImages = (await db.Recommendations.Where(r => ids.Contains(r.BookId)).Where(shown)
                 .Select(r => new
                 {
                     r.BookId,
@@ -364,7 +377,7 @@ public static class Endpoints
         {
             var r = byId[id];
             return new PostSummaryDto(r.Post.Id, r.Post.Title, r.Post.Flair, r.Post.Score, r.Post.NumComments, r.Post.CreatedUtc,
-                ToImage(r.Images[0]), r.Images.Select(ToImage).ToList(), r.ImageCount, r.BookCount, topBooks.GetValueOrDefault(id) ?? []);
+                ToImage(r.Images[0]), r.Images.Select(ToImage).ToList(), r.ImageCount, r.BookCount, topBooks.GetValueOrDefault(id) ?? [], r.Post.Over18);
         }).ToList();
     }
 

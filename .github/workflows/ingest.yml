@@ -36,7 +36,7 @@ on:
         required: false
         default: ''
       continue_run:
-        description: 'Run ID of an earlier Ingest run that never got published: continue from its result instead of the live database'
+        description: 'Run ID of an earlier Ingest run whose publish failed: continue from its database instead of the live one'
         required: false
         default: ''
 
@@ -52,7 +52,9 @@ concurrency:
 env:
   MONSTERASP_HOST: ${{ secrets.MONSTERASP_HOST }}
   MONSTERASP_USERNAME: ${{ secrets.MONSTERASP_USERNAME }}
-  LFTP_PASSWORD: ${{ secrets.MONSTERASP_PASSWORD }}
+  MONSTERASP_PASSWORD: ${{ secrets.MONSTERASP_PASSWORD }}
+  # Name on the server-side ingest lock; a local run (scripts/ingest-live.*) uses local:<machine>.
+  VIBESHELF_LOCK_OWNER: github:run-${{ github.run_id }}
   # Site URL for the smoke test: a repository variable or, equally, a secret.
   SITE_URL: ${{ vars.MONSTERASP_URL || secrets.MONSTERASP_URL }}
   DOTNET_CLI_TELEMETRY_OPTOUT: 1
@@ -81,6 +83,8 @@ jobs:
     runs-on: ubuntu-latest
     # Pipeline time limit (150 min by default) plus build, downloads and the image upload.
     timeout-minutes: 330
+    outputs:
+      skipped: ${{ steps.start.outputs.skipped }}
 
     steps:
       - name: Checkout
@@ -91,34 +95,42 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
-      - name: Install SFTP and SQLite clients
-        run: sudo apt-get update && sudo apt-get install --yes lftp sqlite3
+      - name: Install SQLite client
+        run: sudo apt-get update && sudo apt-get install --yes sqlite3
 
-      # The site only reads the database, so it can be copied while the app is running.
-      # Images and covers stay on the server: the database records what is already there,
-      # so the pipeline only downloads new ones.
-      # With continue_run, start from an earlier run's result instead, so work whose upload
-      # failed isn't redone. (Older runs handed over everything as "app-data", newer ones only
-      # the database as "vibeshelf-db", their images having been uploaded by the ingest job.)
+      - name: Build pipeline
+        run: dotnet build backend/src/VibeShelf.Ingest -c Release
+
+      # pull: take the server-side ingest lock and download the live database (the site only reads
+      # it, so it can be copied while the app runs). Images and covers stay on the server; the
+      # database records what's there, so the pipeline only downloads new ones.
+      # If another run holds the lock, e.g. a local scripts/ingest-live run, skip instead of failing.
+      # With continue_run, start from an earlier run's database instead, so work whose publish
+      # failed isn't redone; push still refuses if anything was published since that run pulled.
       - name: Get starting database
+        id: start
         env:
           CONTINUE_RUN: ${{ inputs.continue_run }}
           GH_TOKEN: ${{ github.token }}
         run: |
+          ingest() { dotnet run --no-build -c Release --project backend/src/VibeShelf.Ingest -- "$@"; }
           mkdir -p app-data
-          if [ -z "$CONTINUE_RUN" ]; then
-            bash .github/scripts/sftp.sh 'get /wwwroot/App_Data/vibeshelf.db -o app-data/vibeshelf.db' \
-              || echo "::notice::No database on the server yet, starting a new one."
-          elif gh run download "$CONTINUE_RUN" -R "$GITHUB_REPOSITORY" -n vibeshelf-db -D app-data; then
-            echo "::notice::Continuing from the database of run $CONTINUE_RUN."
-          elif gh run download "$CONTINUE_RUN" -R "$GITHUB_REPOSITORY" -n app-data -D app-data; then
-            echo "::notice::Continuing from the database and $(find app-data/images -type f | wc -l) images of run $CONTINUE_RUN."
+          if [ -n "$CONTINUE_RUN" ]; then
+            gh run download "$CONTINUE_RUN" -R "$GITHUB_REPOSITORY" -n vibeshelf-db -D app-data \
+              || { echo "::error::Run $CONTINUE_RUN has no database to continue from (expired, or its ingest job failed)."; exit 1; }
+            set +e; ingest lock --data app-data; code=$?; set -e
           else
-            echo "::error::Run $CONTINUE_RUN has no ingest result to continue from (expired, or its ingest job failed)."
-            exit 1
+            set +e; ingest pull --data app-data; code=$?; set -e
           fi
+          if [ "$code" -eq 3 ]; then
+            echo "skipped=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Another ingest run holds the lock on the live site; skipping this one."
+            exit 0
+          fi
+          exit "$code"
 
       - name: Keep database backup
+        if: steps.start.outputs.skipped != 'true'
         uses: actions/upload-artifact@v7
         with:
           name: vibeshelf-db-before-ingest-${{ github.run_number }}
@@ -126,15 +138,13 @@ jobs:
           retention-days: 30
           if-no-files-found: ignore
 
-      - name: Build pipeline
-        run: dotnet build backend/src/VibeShelf.Ingest -c Release
-
       # --time-limit makes the pipeline stop cleanly (exit 0) and keep finished work, so a big
       # backfill is uploaded in parts instead of being killed by the job timeout.
       # With an OPENAI_API_KEY or ANTHROPIC_API_KEY secret, books are extracted by a language model
       # instead of the heuristics, and posts the heuristics handled earlier are upgraded too.
       # A rejected key fails this step (exit 2), so nothing is uploaded.
       - name: Run pipeline
+        if: steps.start.outputs.skipped != 'true'
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
@@ -152,6 +162,7 @@ jobs:
           dotnet run --no-build -c Release --project backend/src/VibeShelf.Ingest -- "${args[@]}"
 
       - name: Summarize
+        if: steps.start.outputs.skipped != 'true'
         run: |
           {
             echo "### Ingest result"
@@ -170,30 +181,32 @@ jobs:
 
       # New files only, while the site stays up: the live database doesn't reference them yet.
       # Uploading here instead of in the publish job keeps the hand-over artifact small, and keeps
-      # whatever was uploaded even if publishing fails. --only-missing skips files already on the
-      # server (file names are stable), and parallel transfers make a large backfill feasible:
-      # one at a time managed about 3 files/s.
+      # whatever was uploaded even if publishing fails.
       - name: Upload new images and covers
-        run: |
-          mkdir -p app-data/images app-data/covers
-          echo "Uploading $(find app-data/images -type f | wc -l) images and $(find app-data/covers -type f | wc -l) covers (existing files are skipped)"
-          bash .github/scripts/sftp.sh '
-            mkdir -p -f /wwwroot/App_Data/images /wwwroot/App_Data/covers
-            mirror --reverse --only-missing --no-perms --parallel=4 app-data/images /wwwroot/App_Data/images
-            mirror --reverse --only-missing --no-perms --parallel=4 app-data/covers /wwwroot/App_Data/covers
-          '
+        if: steps.start.outputs.skipped != 'true'
+        run: dotnet run --no-build -c Release --project backend/src/VibeShelf.Ingest -- push --files-only --data app-data
 
-      # Only after the images are on the server, so a published database never points at missing files.
+      # Only after the images are on the server, so a published database never points at missing
+      # files. live-pull.json records which live version this run started from, for push's check.
       # If publishing fails, re-run with continue_run set to this run's ID.
       - name: Hand database to publish job
+        if: steps.start.outputs.skipped != 'true'
         uses: actions/upload-artifact@v7
         with:
           name: vibeshelf-db
-          path: app-data/vibeshelf.db
+          path: |
+            app-data/vibeshelf.db
+            app-data/live-pull.json
           retention-days: 7
+
+      # Don't leave the site locked for 8 hours because this run broke; only our own lock is removed.
+      - name: Release the ingest lock after a failure
+        if: failure() && steps.start.outputs.skipped != 'true'
+        run: dotnet run --no-build -c Release --project backend/src/VibeShelf.Ingest -- unlock --data app-data
 
   publish:
     needs: ingest
+    if: needs.ingest.outputs.skipped != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # Shares the lock with deploy.yml, so code deploys and data uploads never overlap.
@@ -205,37 +218,29 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Build pipeline
+        run: dotnet build backend/src/VibeShelf.Ingest -c Release
+
       - name: Download database
         uses: actions/download-artifact@v8
         with:
           name: vibeshelf-db
           path: app-data
 
-      - name: Install SFTP client
-        run: sudo apt-get update && sudo apt-get install --yes lftp
+      # Uploads under a new name, takes the site offline (app_offline.htm) for the few seconds it
+      # takes to swap the file, brings it back, and releases the ingest lock. Refuses (exit 3) if
+      # someone else published since this run pulled, rather than overwrite their work.
+      - name: Publish database
+        run: dotnet run --no-build -c Release --project backend/src/VibeShelf.Ingest -- push --database-only --data app-data
 
-      - name: Take application offline
-        run: |
-          printf '%s\n' '<!doctype html><title>Vibe Shelf</title><h1>Vibe Shelf is adding new vibes, back in a minute</h1>' > app_offline.htm
-          bash .github/scripts/sftp.sh 'put app_offline.htm -o /wwwroot/app_offline.htm'
-
-      - name: Wait for IIS to release the database
-        run: sleep 15
-
-      # The pipeline leaves vibeshelf.db self-contained (no WAL), so stale -wal/-shm files on the
-      # server must not be paired with the new file.
-      - name: Upload database
-        run: |
-          bash .github/scripts/sftp.sh '
-            put app-data/vibeshelf.db -o /wwwroot/App_Data/vibeshelf.db.new
-            rm -f /wwwroot/App_Data/vibeshelf.db-wal /wwwroot/App_Data/vibeshelf.db-shm
-            rm -f /wwwroot/App_Data/vibeshelf.db
-            mv /wwwroot/App_Data/vibeshelf.db.new /wwwroot/App_Data/vibeshelf.db
-          '
-
-      - name: Bring application online
-        if: always()
-        run: bash .github/scripts/sftp.sh 'rm -f /wwwroot/app_offline.htm'
+      - name: Release the ingest lock after a failure
+        if: failure()
+        run: dotnet run --no-build -c Release --project backend/src/VibeShelf.Ingest -- unlock --data app-data
 
       - name: Smoke test
         if: env.SITE_URL != ''

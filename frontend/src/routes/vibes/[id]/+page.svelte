@@ -69,6 +69,7 @@
 		<a class="back muted" href="/">← All vibes</a>
 		<h1>{post.title}</h1>
 		<div class="meta">
+			{#if post.over18}<span class="chip nsfw" title="Marked NSFW on Reddit">NSFW</span>{/if}
 			{#if post.flair && post.flair !== 'None/Any'}
 				<a class="chip" href="/?flair={encodeURIComponent(post.flair)}">{post.flair}</a>
 			{/if}
@@ -223,6 +224,10 @@
 		gap: 12px;
 		align-items: center;
 		font-size: 13px;
+	}
+	.nsfw {
+		background: #b3261e;
+		color: #fff;
 	}
 	.self {
 		white-space: pre-line;
