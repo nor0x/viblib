@@ -146,6 +146,19 @@ continue) until the summary shows no posts waiting for extraction.
 - **Books** whose title or author contains every word of the query.
 - **Mood suggestions** (`/api/search/moods`) list only mood words that match at least 3 vibes.
 
+## Moodboard
+
+`/moodboard` is an endless wall of post images you can drag around (with momentum), pinch or
+Ctrl+scroll to zoom, and tap an image to see the books recommended for its vibe.
+
+- **Layout** (`src/lib/moodboard.ts`): masonry columns generated on demand in every direction from
+  a seeded shuffle of `/api/moodboard` (a random sample of up to 1,500 images). Column c, position
+  k shows image (c·stride + k) mod N. The stride is chosen so nearby columns are far apart in that
+  order, so no screen shows the same image twice. Only tiles near the viewport are rendered.
+- **Thumbnails**: `/thumbs/{file}` serves 400 px JPEGs made with SkiaSharp on first request and kept
+  in `data/thumbs`. A background job pre-makes missing ones after startup, one at a time
+  (`Thumbnails:Warm=false` turns it off). Tiles switch to the full image when zoomed in close.
+
 ## API
 
 | Endpoint | |
@@ -159,6 +172,8 @@ continue) until the summary shows no posts waiting for extraction.
 | `GET /api/books/{id}` | a book and every vibe it was recommended for |
 | `GET /api/search?q=&vibes=` | vibes, "books that feel like", and title/author matches |
 | `GET /api/search/moods` | mood words with how many vibes each matches |
+| `GET /api/moodboard?count=` | random sample of images for the moodboard |
+| `GET /thumbs/{file}` | 400 px thumbnail of a post image |
 
 Books in a post are ranked by votes: each mentioning comment counts once, plus its upvotes.
 

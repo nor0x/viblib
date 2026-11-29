@@ -49,7 +49,10 @@ jobs:
       - name: Publish API
         # Self-contained, so it runs whether or not the host has the .NET 10 runtime installed.
         # win-x86: the MonsterASP app pool is 32-bit, and a 64-bit build fails with HTTP 500.32.
-        run: dotnet publish backend/src/VibeShelf.Api/VibeShelf.Api.csproj -c Release -r win-x86 --self-contained true -o release_folder
+        run: |
+          dotnet publish backend/src/VibeShelf.Api/VibeShelf.Api.csproj -c Release -r win-x86 --self-contained true -o release_folder
+          # Debug symbols aren't needed on the server; SkiaSharp's alone are ~100 MB of upload.
+          find release_folder -name '*.pdb' -delete
 
       - name: Check release contents
         run: |
@@ -57,6 +60,8 @@ jobs:
           test -f release_folder/web.config
           test -f release_folder/VibeShelf.Api.exe
           test -f release_folder/e_sqlite3.dll
+          # Native image library for moodboard thumbnails (32-bit, like the app pool).
+          test -f release_folder/libSkiaSharp.dll
           # Points the app at App_Data for the database, images and covers.
           grep -q '"DataDirectory": "App_Data"' release_folder/appsettings.Production.json
 

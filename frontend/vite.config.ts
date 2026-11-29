@@ -22,7 +22,8 @@ export default defineConfig({
 		proxy: {
 			'/api': api,
 			'/images': api,
-			'/covers': api
+			'/covers': api,
+			'/thumbs': api
 		}
 	}
 });

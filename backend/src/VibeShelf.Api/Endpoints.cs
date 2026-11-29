@@ -32,6 +32,7 @@ public record SearchResultDto(
     string Query, IReadOnlyList<PostSummaryDto> Vibes, int VibeCount, IReadOnlyList<MoodBookDto> MoodBooks,
     IReadOnlyList<BookSummaryDto> Books, bool BooksFirst, BookRefDto? SimilarTo);
 public record MoodDto(string Term, int Count);
+public record MoodboardImageDto(string PostId, string Title, string Thumb, string Full, int Width, int Height);
 
 public static class Endpoints
 {
@@ -201,6 +202,25 @@ public static class Endpoints
             return new SearchResultDto(query, await PostSummaries(db, ranked.Take(vibeLimit).ToList()), ranked.Count, moodBooks, books,
                 BooksFirst: named is not null || authorNamed,
                 SimilarTo: named is null ? null : new BookRefDto(named.Id, named.Title, named.Author, named.CoverUrl));
+        });
+
+        // The moodboard tiles these endlessly, so a random sample is plenty and keeps the payload small.
+        api.MapGet("/moodboard", async (VibeShelfDb db, int? count) =>
+            (await db.PostImages
+                .Where(i => i.LocalFile != null && !i.Post!.Over18)
+                .OrderBy(_ => EF.Functions.Random())
+                .Take(Math.Clamp(count ?? 1500, 50, 3000))
+                .Select(i => new { i.PostId, i.Post!.Title, i.LocalFile, i.Width, i.Height })
+                .ToListAsync())
+            .Select(i => new MoodboardImageDto(i.PostId, i.Title, $"/thumbs/{i.LocalFile}", $"/images/{i.LocalFile}",
+                i.Width ?? 800, i.Height ?? 1000))
+            .ToList());
+
+        app.MapGet("/thumbs/{file}", async (string file, Thumbnails thumbnails, HttpContext http) =>
+        {
+            if (await thumbnails.GetAsync(file) is not { } path) return Results.NotFound();
+            http.Response.Headers.CacheControl = "public, max-age=604800";
+            return Results.File(path, "image/jpeg");
         });
 
         // Mood words that find something, with how many vibes each matches, for the search page.

@@ -18,6 +18,8 @@ builder.Services.AddDbContext<VibeShelfDb>(o => o
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase);
 builder.Services.AddProblemDetails();
 builder.Services.AddMemoryCache();
+builder.Services.AddSingleton<Thumbnails>();
+builder.Services.AddHostedService<ThumbnailWarmer>();
 
 var app = builder.Build();
 

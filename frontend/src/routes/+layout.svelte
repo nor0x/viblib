@@ -21,6 +21,7 @@
 
 	const isBooks = $derived(page.url.pathname.startsWith('/books'));
 	const isSearch = $derived(page.url.pathname.startsWith('/search'));
+	const isBoard = $derived(page.url.pathname.startsWith('/moodboard'));
 </script>
 
 <svelte:head>
@@ -40,8 +41,17 @@
 			<span>Vibe Shelf</span>
 		</a>
 		<nav>
-			<a href="/" class:active={!isBooks && !isSearch}>Vibes</a>
+			<a href="/" class:active={!isBooks && !isSearch && !isBoard}>Vibes</a>
 			<a href="/books" class:active={isBooks}>Books</a>
+			<a href="/moodboard" class="board-link" class:active={isBoard} aria-label="Moodboard">
+				<svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">
+					<rect x="3" y="3" width="8" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2" />
+					<rect x="13" y="3" width="8" height="6" rx="2" fill="none" stroke="currentColor" stroke-width="2" />
+					<rect x="3" y="15" width="8" height="6" rx="2" fill="none" stroke="currentColor" stroke-width="2" />
+					<rect x="13" y="11" width="8" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2" />
+				</svg>
+				<span class="label">Moodboard</span>
+			</a>
 		</nav>
 		<a class="btn search" class:active={isSearch} href="/search" aria-label="Search">
 			<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
@@ -56,16 +66,19 @@
 	</div>
 </header>
 
-<main>
+<main class:board={isBoard}>
 	{@render children()}
 </main>
 
+<!-- The moodboard fills the screen below the header; no footer to scroll to. -->
+{#if !isBoard}
 <footer class="container muted">
 	Images and recommendations collected from
 	<a href="https://www.reddit.com/r/BooksThatFeelLikeThis/" target="_blank" rel="noreferrer">r/BooksThatFeelLikeThis</a>
 	via the Arctic Shift archive · book data and covers from
 	<a href="https://openlibrary.org" target="_blank" rel="noreferrer">Open Library</a>
 </footer>
+{/if}
 
 <style>
 	header {
@@ -113,6 +126,14 @@
 	main {
 		min-height: calc(100vh - 140px);
 	}
+	main.board {
+		min-height: 0;
+	}
+	.board-link {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+	}
 	footer {
 		padding: 40px 20px;
 		font-size: 13px;
@@ -136,7 +157,12 @@
 	/* Narrow phones: the shuffle button becomes an icon so the header stays on one line. */
 	@media (max-width: 400px) {
 		.surprise .label,
-		.search .label {
+		.search .label,
+		.board-link .label {
+			display: none;
+		}
+		/* "Vibes" goes home too; the logo makes room for the icons. */
+		.brand {
 			display: none;
 		}
 		.surprise,
