@@ -42,8 +42,8 @@
 			<a href="/" class:active={!isBooks}>Vibes</a>
 			<a href="/books" class:active={isBooks}>Books</a>
 		</nav>
-		<button class="btn" onclick={surprise} disabled={shuffling}>
-			<span aria-hidden="true">✦</span> Surprise me
+		<button class="btn surprise" onclick={surprise} disabled={shuffling} aria-label="Surprise me: open a random vibe">
+			<span aria-hidden="true">✦</span> <span class="label">Surprise me</span>
 		</button>
 	</div>
 </header>
@@ -110,12 +110,27 @@
 		font-size: 13px;
 		text-align: center;
 	}
+	.surprise {
+		white-space: nowrap;
+	}
 	@media (max-width: 560px) {
 		.bar {
 			gap: 10px;
 		}
 		.brand span:last-child {
 			display: none;
+		}
+	}
+	/* Narrow phones: the shuffle button becomes an icon so the header stays on one line. */
+	@media (max-width: 400px) {
+		.surprise .label {
+			display: none;
+		}
+		.surprise {
+			padding: 8px 12px;
+		}
+		nav a {
+			padding: 6px 10px;
 		}
 	}
 </style>

@@ -114,6 +114,18 @@
 		display: flex;
 		gap: 6px;
 	}
+	@media (max-width: 560px) {
+		.sorts .btn {
+			padding: 6px 12px;
+			font-size: 14px;
+		}
+		.grid {
+			grid-template-columns: minmax(0, 1fr);
+		}
+		.hero {
+			padding-top: 28px;
+		}
+	}
 	.grid {
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
@@ -129,8 +141,10 @@
 		text-decoration: none;
 		transition: transform 0.2s;
 	}
-	.book:hover {
-		transform: translateY(-2px);
+	@media (hover: hover) {
+		.book:hover {
+			transform: translateY(-2px);
+		}
 	}
 	.covers {
 		display: grid;

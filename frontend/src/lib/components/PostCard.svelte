@@ -1,22 +1,19 @@
 <script lang="ts">
 	import type { PostSummary } from '#lib/api.js';
 	import BookCover from './BookCover.svelte';
+	import ImageCarousel from './ImageCarousel.svelte';
 
 	let { post }: { post: PostSummary } = $props();
 
 	const ratio = $derived(
 		post.cover.width && post.cover.height ? Math.min(Math.max(post.cover.height / post.cover.width, 0.6), 1.6) : 1.25
 	);
+	const images = $derived(post.images?.length ? post.images : [post.cover]);
 </script>
 
-<a class="card" href="/vibes/{post.id}">
-	<div class="image" style:aspect-ratio="1 / {ratio}">
-		<img src={post.cover.url} alt={post.title} loading="lazy" />
-		{#if post.imageCount > 1}
-			<span class="count" aria-label="{post.imageCount} images">▦ {post.imageCount}</span>
-		{/if}
-	</div>
-	<div class="body">
+<article class="card">
+	<ImageCarousel {images} href="/vibes/{post.id}" label={post.title} {ratio} total={post.imageCount} />
+	<a class="body" href="/vibes/{post.id}">
 		<h3>{post.title}</h3>
 		<div class="meta">
 			{#if post.flair && post.flair !== 'None/Any'}<span class="chip">{post.flair}</span>{/if}
@@ -31,8 +28,8 @@
 				<span class="names muted">{post.topBooks.map((b) => b.title).slice(0, 2).join(' · ')}</span>
 			</div>
 		{/if}
-	</div>
-</a>
+	</a>
+</article>
 
 <style>
 	.card {
@@ -43,34 +40,16 @@
 		border-radius: var(--radius);
 		overflow: hidden;
 		box-shadow: var(--shadow);
-		text-decoration: none;
 		transition: transform 0.2s ease, box-shadow 0.2s ease;
 	}
-	.card:hover {
-		transform: translateY(-3px);
-	}
-	.image {
-		position: relative;
-		background: var(--paper-2);
-	}
-	img {
-		width: 100%;
-		height: 100%;
-		object-fit: cover;
-		display: block;
-	}
-	.count {
-		position: absolute;
-		top: 10px;
-		right: 10px;
-		padding: 2px 8px;
-		border-radius: 999px;
-		background: rgb(0 0 0 / 0.55);
-		color: #fff;
-		font-size: 12px;
-		font-weight: 600;
+	/* No lift on touch screens, where :hover sticks after a tap. */
+	@media (hover: hover) {
+		.card:hover {
+			transform: translateY(-3px);
+		}
 	}
 	.body {
+		text-decoration: none;
 		padding: 12px 14px 14px;
 		display: grid;
 		gap: 8px;

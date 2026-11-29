@@ -34,7 +34,8 @@
 	}
 	footer {
 		display: flex;
-		gap: 12px;
+		flex-wrap: wrap;
+		column-gap: 12px;
 		font-size: 12px;
 		color: var(--ink-3);
 	}

@@ -13,7 +13,7 @@
 <svelte:head><title>{book.title} · Vibe Shelf</title></svelte:head>
 
 <section class="container head">
-	<BookCover title={book.title} author={book.author} coverUrl={book.coverUrl} width={180} />
+	<div class="cover"><BookCover title={book.title} author={book.author} coverUrl={book.coverUrl} width={180} /></div>
 	<div>
 		<a class="back muted" href="/books">← The shelf</a>
 		<h1>{book.title}</h1>
@@ -54,6 +54,21 @@
 		padding-top: 36px;
 		padding-bottom: 28px;
 		flex-wrap: wrap;
+	}
+	.cover {
+		width: 180px;
+	}
+	@media (max-width: 560px) {
+		.head {
+			gap: 20px;
+			padding-top: 24px;
+		}
+		.cover {
+			width: 120px;
+		}
+		.links {
+			flex-wrap: wrap;
+		}
 	}
 	.back {
 		font-size: 13px;

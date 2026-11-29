@@ -20,6 +20,8 @@ export interface PostSummary {
 	numComments: number;
 	createdUtc: string;
 	cover: Image;
+	/** The first few images (cover first), for the card carousel. */
+	images: Image[];
 	imageCount: number;
 	bookCount: number;
 	topBooks: BookRef[];

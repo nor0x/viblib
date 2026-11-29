@@ -26,6 +26,8 @@
 
 <style>
 	.cover {
+		/* Shrinks with its column on narrow screens instead of overflowing it. */
+		max-width: 100%;
 		aspect-ratio: 2 / 3;
 		border-radius: 3px 6px 6px 3px;
 		overflow: hidden;

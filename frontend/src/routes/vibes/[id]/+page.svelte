@@ -1,13 +1,21 @@
 <script lang="ts">
+	import { page } from '$app/state';
 	import { redditCommentUrl, timeAgo } from '#lib/api.js';
 	import BookCover from '#lib/components/BookCover.svelte';
 	import Mention from '#lib/components/Mention.svelte';
+	import { swipe } from '#lib/swipe.js';
+	import { fade } from 'svelte/transition';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
 	const post = $derived(data.post);
 
 	let selected = $state(0);
+	// Start on the image clicked in the grid (?image=n), and start over when moving to another post.
+	$effect.pre(() => {
+		const n = Number(page.url.searchParams.get('image'));
+		selected = Number.isInteger(n) && n > 0 && n < post.images.length ? n : 0;
+	});
 	let lightbox = $state(false);
 	let expanded = $state<Record<number, boolean>>({});
 
@@ -20,11 +28,14 @@
 		return 'with text heuristics';
 	});
 
+	const next = () => (selected = (selected + 1) % post.images.length);
+	const prev = () => (selected = (selected - 1 + post.images.length) % post.images.length);
+
 	function onKey(e: KeyboardEvent) {
 		if (!lightbox) return;
 		if (e.key === 'Escape') lightbox = false;
-		if (e.key === 'ArrowRight') selected = (selected + 1) % post.images.length;
-		if (e.key === 'ArrowLeft') selected = (selected - 1 + post.images.length) % post.images.length;
+		if (e.key === 'ArrowRight') next();
+		if (e.key === 'ArrowLeft') prev();
 	}
 </script>
 
@@ -34,8 +45,13 @@
 <div class="container layout">
 	<section class="gallery">
 		{#if image}
-			<button class="main" onclick={() => (lightbox = true)} aria-label="Enlarge image">
-				<img src={image.url} alt={image.caption ?? post.title} />
+			<button class="main" onclick={() => (lightbox = true)} aria-label="Enlarge image" use:swipe={{ next, prev }}>
+				{#key image.url}
+					<img src={image.url} alt={image.caption ?? post.title} in:fade={{ duration: 180 }} />
+				{/key}
+				{#if post.images.length > 1}
+					<span class="counter" aria-hidden="true">{selected + 1}/{post.images.length}</span>
+				{/if}
 			</button>
 		{/if}
 		{#if post.images.length > 1}
@@ -112,9 +128,12 @@
 </div>
 
 {#if lightbox && image}
-	<div class="lightbox" role="presentation" onclick={() => (lightbox = false)}>
+	<div class="lightbox" role="presentation" onclick={() => (lightbox = false)} use:swipe={{ next, prev }}>
 		<img src={image.url} alt={image.caption ?? post.title} />
-		{#if post.images.length > 1}<span class="hint">← → to browse · Esc to close</span>{/if}
+		<button class="close" onclick={() => (lightbox = false)} aria-label="Close">×</button>
+		{#if post.images.length > 1}
+			<span class="hint">{selected + 1}/{post.images.length} · swipe or ← → to browse</span>
+		{/if}
 	</div>
 {/if}
 
@@ -131,8 +150,11 @@
 		top: 80px;
 	}
 	.main {
+		position: relative;
 		display: block;
 		width: 100%;
+		/* Sideways swipes change the image; vertical ones still scroll the page. */
+		touch-action: pan-y;
 		padding: 0;
 		border: 0;
 		background: var(--paper-2);
@@ -146,6 +168,18 @@
 		width: 100%;
 		max-height: calc(100vh - 220px);
 		object-fit: contain;
+	}
+	.counter {
+		position: absolute;
+		top: 10px;
+		right: 10px;
+		padding: 2px 8px;
+		border-radius: 999px;
+		background: rgb(0 0 0 / 0.55);
+		color: #fff;
+		font-size: 12px;
+		font-weight: 600;
+		font-variant-numeric: tabular-nums;
 	}
 	.thumbs {
 		display: flex;
@@ -212,7 +246,7 @@
 	}
 	.books li {
 		display: grid;
-		grid-template-columns: 22px 64px 1fr;
+		grid-template-columns: 22px 64px minmax(0, 1fr);
 		gap: 14px;
 		padding: 14px 0;
 		border-top: 1px solid var(--line);
@@ -225,6 +259,8 @@
 	}
 	.book {
 		display: grid;
+		/* minmax(0, …) so long usernames or links in a quote wrap instead of widening the page. */
+		grid-template-columns: minmax(0, 1fr);
 		gap: 6px;
 		min-width: 0;
 	}
@@ -267,18 +303,51 @@
 		max-height: 90vh;
 		object-fit: contain;
 	}
+	.lightbox {
+		touch-action: pan-y;
+	}
+	.close {
+		position: fixed;
+		top: max(12px, env(safe-area-inset-top));
+		right: 12px;
+		width: 44px;
+		height: 44px;
+		border: 0;
+		border-radius: 50%;
+		background: rgb(255 255 255 / 0.15);
+		color: #fff;
+		font-size: 28px;
+		line-height: 1;
+		cursor: pointer;
+	}
 	.hint {
 		position: fixed;
-		bottom: 18px;
+		bottom: max(18px, env(safe-area-inset-bottom));
 		color: #ccc;
 		font-size: 13px;
 	}
 	@media (max-width: 860px) {
 		.layout {
-			grid-template-columns: 1fr;
+			/* minmax(0, …): a plain 1fr track grows to fit the thumbnail strip and pushes the whole
+			   page wider than the phone. */
+			grid-template-columns: minmax(0, 1fr);
+			gap: 24px;
+			padding-top: 16px;
 		}
 		.gallery {
 			position: static;
+		}
+		.main img {
+			max-height: 70svh;
+		}
+	}
+	@media (max-width: 420px) {
+		.books li {
+			grid-template-columns: 18px 52px minmax(0, 1fr);
+			gap: 10px;
+		}
+		.title {
+			font-size: 17px;
 		}
 	}
 </style>

@@ -123,6 +123,24 @@
 		flex-wrap: wrap;
 		gap: 6px;
 	}
+	/* Phones: one row of sort buttons you can swipe, like the genre chips below. */
+	@media (max-width: 560px) {
+		.sorts {
+			flex-wrap: nowrap;
+			overflow-x: auto;
+			scrollbar-width: none;
+			margin: 0 -20px;
+			padding: 0 20px;
+		}
+		.sorts .btn {
+			flex: none;
+			padding: 6px 12px;
+			font-size: 14px;
+		}
+		.hero {
+			padding-top: 28px;
+		}
+	}
 	.flairs {
 		display: flex;
 		gap: 6px;

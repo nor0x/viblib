@@ -9,7 +9,7 @@ public record ImageDto(string Url, int? Width, int? Height, string? Caption);
 public record BookRefDto(int Id, string Title, string? Author, string? CoverUrl);
 public record PostSummaryDto(
     string Id, string Title, string? Flair, int Score, int NumComments, DateTimeOffset CreatedUtc,
-    ImageDto Cover, int ImageCount, int BookCount, IReadOnlyList<BookRefDto> TopBooks);
+    ImageDto Cover, IReadOnlyList<ImageDto> Images, int ImageCount, int BookCount, IReadOnlyList<BookRefDto> TopBooks);
 public record MentionDto(string CommentId, string? Author, int Score, string Body, string MentionText, double Confidence, string Extractor);
 public record PostBookDto(BookRefDto Book, int? FirstPublishYear, string? OpenLibraryUrl, int Mentions, int Votes, double Confidence, IReadOnlyList<MentionDto> Comments);
 public record PostDetailDto(
@@ -190,13 +190,16 @@ public static class Endpoints
     private static readonly Expression<Func<Recommendation, bool>> Shown =
         r => !r.Post!.Over18 && r.Post.Images.Any(i => i.LocalFile != null);
 
+    private const int MaxCardImages = 8;
+
     private static async Task<List<PostSummaryDto>> PostSummaries(VibeShelfDb db, List<string> ids)
     {
         var rows = await db.Posts.Where(p => ids.Contains(p.Id))
             .Select(p => new
             {
                 Post = p,
-                Cover = p.Images.Where(i => i.LocalFile != null).OrderBy(i => i.Position).FirstOrDefault(),
+                // The cards cycle through the first few images; more than this is rarely looked at.
+                Images = p.Images.Where(i => i.LocalFile != null).OrderBy(i => i.Position).Take(MaxCardImages).ToList(),
                 ImageCount = p.Images.Count(i => i.LocalFile != null),
                 BookCount = p.Recommendations.Select(r => r.BookId).Distinct().Count(),
             })
@@ -212,12 +215,12 @@ public static class Endpoints
             .Select(b => ToRef(b.First().Book!))
             .ToList());
 
-        var byId = rows.Where(r => r.Cover is not null).ToDictionary(r => r.Post.Id);
+        var byId = rows.Where(r => r.Images.Count > 0).ToDictionary(r => r.Post.Id);
         return ids.Where(byId.ContainsKey).Select(id =>
         {
             var r = byId[id];
             return new PostSummaryDto(r.Post.Id, r.Post.Title, r.Post.Flair, r.Post.Score, r.Post.NumComments, r.Post.CreatedUtc,
-                ToImage(r.Cover!), r.ImageCount, r.BookCount, topBooks.GetValueOrDefault(id) ?? []);
+                ToImage(r.Images[0]), r.Images.Select(ToImage).ToList(), r.ImageCount, r.BookCount, topBooks.GetValueOrDefault(id) ?? []);
         }).ToList();
     }
 
