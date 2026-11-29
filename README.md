@@ -110,9 +110,12 @@ Two GitHub Actions workflows, sharing `.github/scripts/sftp.sh`:
   site back up. The app applies any new EF Core migrations on startup.
 - **`ingest.yml`** runs daily (and on demand, with inputs for backfilling). MonsterASP can't run
   background jobs, so the pipeline runs on GitHub. It downloads the live `vibeshelf.db`, ingests new
-  posts, comments, images, books and covers, and stops cleanly after `time_limit` minutes. A second
-  job holding the same `deploy` lock uploads the new images and covers first, then briefly takes
-  the site offline to swap in the database.
+  posts, comments, images, books and covers, and stops cleanly after `time_limit` minutes. It then
+  uploads only the new images and covers, in parallel and skipping files already on the server;
+  this is safe while the site is up, since the live database doesn't reference them yet. A second
+  job holding the same `deploy` lock briefly takes the site offline to swap in the database.
+  If that last step fails, run **Ingest** again with `continue_run` set to the failed run's ID. It
+  continues from that run's database instead of redoing the work.
 
 On the server everything lives in `/wwwroot/App_Data` (`DataDirectory` in `appsettings.Production.json`).
 

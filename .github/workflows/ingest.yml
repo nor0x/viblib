@@ -35,9 +35,14 @@ on:
         description: 'Model for the claude/openai extractor (empty = default: gpt-6-luna / claude-opus-5-5)'
         required: false
         default: ''
+      continue_run:
+        description: 'Run ID of an earlier Ingest run that never got published: continue from its result instead of the live database'
+        required: false
+        default: ''
 
 permissions:
   contents: read
+  actions: read # continue_run downloads an earlier run's artifact
 
 # One ingest at a time. Deploys are only locked out while the result is being uploaded (see publish job).
 concurrency:
@@ -74,7 +79,8 @@ jobs:
     needs: check
     if: needs.check.outputs.configured == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    # Pipeline time limit (150 min by default) plus build, downloads and the image upload.
+    timeout-minutes: 330
 
     steps:
       - name: Checkout
@@ -91,11 +97,26 @@ jobs:
       # The site only reads the database, so it can be copied while the app is running.
       # Images and covers stay on the server: the database records what is already there,
       # so the pipeline only downloads new ones.
-      - name: Download live database
+      # With continue_run, start from an earlier run's result instead, so work whose upload
+      # failed isn't redone. (Older runs handed over everything as "app-data", newer ones only
+      # the database as "vibeshelf-db", their images having been uploaded by the ingest job.)
+      - name: Get starting database
+        env:
+          CONTINUE_RUN: ${{ inputs.continue_run }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p app-data
-          bash .github/scripts/sftp.sh 'get /wwwroot/App_Data/vibeshelf.db -o app-data/vibeshelf.db' \
-            || echo "::notice::No database on the server yet, starting a new one."
+          if [ -z "$CONTINUE_RUN" ]; then
+            bash .github/scripts/sftp.sh 'get /wwwroot/App_Data/vibeshelf.db -o app-data/vibeshelf.db' \
+              || echo "::notice::No database on the server yet, starting a new one."
+          elif gh run download "$CONTINUE_RUN" -R "$GITHUB_REPOSITORY" -n vibeshelf-db -D app-data; then
+            echo "::notice::Continuing from the database of run $CONTINUE_RUN."
+          elif gh run download "$CONTINUE_RUN" -R "$GITHUB_REPOSITORY" -n app-data -D app-data; then
+            echo "::notice::Continuing from the database and $(find app-data/images -type f | wc -l) images of run $CONTINUE_RUN."
+          else
+            echo "::error::Run $CONTINUE_RUN has no ingest result to continue from (expired, or its ingest job failed)."
+            exit 1
+          fi
 
       - name: Keep database backup
         uses: actions/upload-artifact@v7
@@ -147,18 +168,34 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Hand result to publish job
+      # New files only, while the site stays up: the live database doesn't reference them yet.
+      # Uploading here instead of in the publish job keeps the hand-over artifact small, and keeps
+      # whatever was uploaded even if publishing fails. --only-missing skips files already on the
+      # server (file names are stable), and parallel transfers make a large backfill feasible:
+      # one at a time managed about 3 files/s.
+      - name: Upload new images and covers
+        run: |
+          mkdir -p app-data/images app-data/covers
+          echo "Uploading $(find app-data/images -type f | wc -l) images and $(find app-data/covers -type f | wc -l) covers (existing files are skipped)"
+          bash .github/scripts/sftp.sh '
+            mkdir -p -f /wwwroot/App_Data/images /wwwroot/App_Data/covers
+            mirror --reverse --only-missing --no-perms --parallel=4 app-data/images /wwwroot/App_Data/images
+            mirror --reverse --only-missing --no-perms --parallel=4 app-data/covers /wwwroot/App_Data/covers
+          '
+
+      # Only after the images are on the server, so a published database never points at missing files.
+      # If publishing fails, re-run with continue_run set to this run's ID.
+      - name: Hand database to publish job
         uses: actions/upload-artifact@v7
         with:
-          name: app-data
-          path: app-data
-          retention-days: 3
-          include-hidden-files: false
+          name: vibeshelf-db
+          path: app-data/vibeshelf.db
+          retention-days: 7
 
   publish:
     needs: ingest
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 30
     # Shares the lock with deploy.yml, so code deploys and data uploads never overlap.
     concurrency:
       group: deploy
@@ -168,24 +205,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Download pipeline result
+      - name: Download database
         uses: actions/download-artifact@v8
         with:
-          name: app-data
+          name: vibeshelf-db
           path: app-data
 
       - name: Install SFTP client
         run: sudo apt-get update && sudo apt-get install --yes lftp
-
-      # New files only, while the site stays up: the old database doesn't reference them yet.
-      - name: Upload new images and covers
-        run: |
-          mkdir -p app-data/images app-data/covers
-          bash .github/scripts/sftp.sh '
-            mkdir -p -f /wwwroot/App_Data/images /wwwroot/App_Data/covers
-            mirror --reverse --no-perms --verbose=1 app-data/images /wwwroot/App_Data/images
-            mirror --reverse --no-perms --verbose=1 app-data/covers /wwwroot/App_Data/covers
-          '
 
       - name: Take application offline
         run: |
