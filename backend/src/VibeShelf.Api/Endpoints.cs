@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
@@ -32,6 +33,25 @@ public record SearchResultDto(
     string Query, IReadOnlyList<PostSummaryDto> Vibes, int VibeCount, IReadOnlyList<MoodBookDto> MoodBooks,
     IReadOnlyList<BookSummaryDto> Books, bool BooksFirst, BookRefDto? SimilarTo);
 public record MoodDto(string Term, int Count);
+public record CountDto(string Label, int Count);
+/// <param name="Month">"yyyy-MM" of the Reddit post date.</param>
+public record MonthDto(string Month, int Vibes);
+/// <param name="MostRecommended">The book suggested for the most different vibes.</param>
+/// <param name="Extractors">Recommendations by how they were found: "heuristic", "claude" or "openai".</param>
+public record StatsDetailDto(
+    int Vibes, int Images, int Comments, int Commenters, int Books, int Authors, int Recommendations, int Genres,
+    DateTimeOffset? FirstVibeAt, DateTimeOffset? LastIngestedAt,
+    IReadOnlyList<MonthDto> VibesByMonth, BookRefDto? MostRecommended, IReadOnlyList<CountDto> TopGenres, IReadOnlyList<CountDto> Decades, IReadOnlyList<CountDto> Extractors, LlmStatsDto Llm);
+/// <summary>Language-model calls made by the ingest, all of them (NSFW or not, the tokens were spent).</summary>
+/// <param name="Vibes">Threads read.</param>
+/// <param name="CostUsd">Estimated at list price; calls to models without a known price aren't included.</param>
+/// <param name="Since">First recorded call; earlier runs weren't metered.</param>
+public record LlmStatsDto(
+    int Calls, int Vibes, long InputTokens, long CachedInputTokens, long OutputTokens, double CostUsd, int UnpricedCalls,
+    DateTimeOffset? Since, IReadOnlyList<string> Models, IReadOnlyList<LlmMonthDto> ByMonth,
+    double InputPerMillion, double CachedInputPerMillion, double OutputPerMillion);
+/// <param name="Month">"yyyy-MM" of the calls.</param>
+public record LlmMonthDto(string Month, long Tokens, double CostUsd);
 public record MoodboardImageDto(string PostId, string Title, string Thumb, string Full, int Width, int Height);
 
 public static class Endpoints
@@ -54,6 +74,52 @@ public static class Endpoints
             await db.Recommendations.CountAsync(),
             await db.Posts.MaxAsync(p => (DateTimeOffset?)p.IngestedAt));
         });
+
+        // Numbers and charts for the stats page and the home page ticker. Everything counted here is
+        // what the site shows (visible posts only), so it agrees with the book and vibe pages.
+        api.MapGet("/stats/details", async (VibeShelfDb db, IMemoryCache cache, bool? nsfw) =>
+            await cache.GetOrCreateAsync(nsfw == true ? "stats-details-nsfw" : "stats-details", async entry =>
+            {
+                entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(30);
+                var all = nsfw == true;
+                var shown = Shown(all);
+                var posts = await VisiblePosts(db, all).Select(p => new { p.CreatedUtc, p.Flair }).ToListAsync();
+                var recs = await db.Recommendations.Where(shown).Select(r => new { r.PostId, r.BookId, r.Extractor }).ToListAsync();
+                var bookIds = recs.Select(r => r.BookId).Distinct().ToList();
+                var books = await db.Books.Where(b => bookIds.Contains(b.Id)).ToDictionaryAsync(b => b.Id);
+                var comments = db.Comments.Where(c => (all || !c.Post!.Over18) && c.Post!.Images.Any(i => i.LocalFile != null));
+
+                var vibesPerBook = recs.GroupBy(r => r.BookId)
+                    .Select(g => (Book: books[g.Key], Vibes: g.Select(r => r.PostId).Distinct().Count(), Mentions: g.Count()))
+                    .ToList();
+                // "M.L. Wang" and "M. L. Wang" are one author.
+                var authors = books.Values.Where(b => !string.IsNullOrWhiteSpace(b.Author))
+                    .Select(b => TextNormalizer.NormalizeAuthor(b.Author)).Distinct().Count();
+                var months = posts.GroupBy(p => p.CreatedUtc.UtcDateTime.ToString("yyyy-MM", CultureInfo.InvariantCulture)).ToDictionary(g => g.Key, g => g.Count());
+                var genres = posts.Where(p => p.Flair is not null and not "None/Any").GroupBy(p => p.Flair!).ToList();
+
+                return new StatsDetailDto(
+                    posts.Count,
+                    await db.PostImages.CountAsync(i => i.LocalFile != null && (all || !i.Post!.Over18)),
+                    await comments.CountAsync(),
+                    await comments.Where(c => c.Author != null && c.Author != "[deleted]").Select(c => c.Author).Distinct().CountAsync(),
+                    books.Count,
+                    authors,
+                    recs.Count,
+                    genres.Count,
+                    posts.Count > 0 ? posts.Min(p => p.CreatedUtc) : null,
+                    await db.Posts.MaxAsync(p => (DateTimeOffset?)p.IngestedAt),
+                    MonthRange(months.Keys).Select(m => new MonthDto(m, months.GetValueOrDefault(m))).ToList(),
+                    vibesPerBook.OrderByDescending(b => b.Vibes).ThenByDescending(b => b.Mentions)
+                        .Select(b => ToRef(b.Book)).FirstOrDefault(),
+                    genres.OrderByDescending(g => g.Count()).Take(10).Select(g => new CountDto(g.Key, g.Count())).ToList(),
+                    // Classics spread thinly over centuries, so everything before 1900 is one bar.
+                    vibesPerBook.Where(b => b.Book.FirstPublishYear is > 0).GroupBy(b => Math.Max(b.Book.FirstPublishYear!.Value / 10 * 10, 1890))
+                        .OrderBy(g => g.Key).Select(g => new CountDto(g.Key < 1900 ? "Before 1900" : $"{g.Key}s", g.Count())).ToList(),
+                    recs.GroupBy(r => r.Extractor.Split(':')[0]).OrderByDescending(g => g.Count())
+                        .Select(g => new CountDto(g.Key, g.Count())).ToList(),
+                    await LlmStatsAsync(db));
+            }));
 
         api.MapGet("/flairs", async (VibeShelfDb db, bool? nsfw) =>
             (await VisiblePosts(db, nsfw == true).Where(p => p.Flair != null && p.Flair != "None/Any")
@@ -379,6 +445,35 @@ public static class Endpoints
             return new PostSummaryDto(r.Post.Id, r.Post.Title, r.Post.Flair, r.Post.Score, r.Post.NumComments, r.Post.CreatedUtc,
                 ToImage(r.Images[0]), r.Images.Select(ToImage).ToList(), r.ImageCount, r.BookCount, topBooks.GetValueOrDefault(id) ?? [], r.Post.Over18);
         }).ToList();
+    }
+
+    private static async Task<LlmStatsDto> LlmStatsAsync(VibeShelfDb db)
+    {
+        var calls = await db.LlmUsage.ToListAsync();
+        var months = calls.GroupBy(c => c.CreatedAt.UtcDateTime.ToString("yyyy-MM", CultureInfo.InvariantCulture))
+            .ToDictionary(g => g.Key, g => new LlmMonthDto(g.Key, g.Sum(c => (long)c.InputTokens + c.OutputTokens), g.Sum(c => c.CostUsd ?? 0)));
+        return new LlmStatsDto(
+            calls.Count,
+            calls.Select(c => c.PostId).Distinct().Count(),
+            calls.Sum(c => (long)c.InputTokens),
+            calls.Sum(c => (long)c.CachedInputTokens),
+            calls.Sum(c => (long)c.OutputTokens),
+            calls.Sum(c => c.CostUsd ?? 0),
+            calls.Count(c => c.CostUsd is null),
+            calls.Count > 0 ? calls.Min(c => c.CreatedAt) : null,
+            calls.Select(c => c.Model).Distinct().Order().ToList(),
+            MonthRange(months.Keys).Select(m => months.GetValueOrDefault(m) ?? new LlmMonthDto(m, 0, 0)).ToList(),
+            LlmPricing.InputPerMillion, LlmPricing.CachedInputPerMillion, LlmPricing.OutputPerMillion);
+    }
+
+    /// <summary>Every month from the first to the last of <paramref name="months"/> ("yyyy-MM"), so quiet months show as gaps.</summary>
+    private static IEnumerable<string> MonthRange(IEnumerable<string> months)
+    {
+        var sorted = months.Order().ToList();
+        if (sorted.Count == 0) yield break;
+        var first = DateTime.ParseExact(sorted[0], "yyyy-MM", CultureInfo.InvariantCulture);
+        var last = DateTime.ParseExact(sorted[^1], "yyyy-MM", CultureInfo.InvariantCulture);
+        for (var m = first; m <= last; m = m.AddMonths(1)) yield return m.ToString("yyyy-MM", CultureInfo.InvariantCulture);
     }
 
     private static ImageDto ToImage(PostImage i) =>

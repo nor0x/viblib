@@ -11,6 +11,7 @@ public class VibeShelfDb(DbContextOptions<VibeShelfDb> options) : DbContext(opti
     public DbSet<Book> Books => Set<Book>();
     public DbSet<Recommendation> Recommendations => Set<Recommendation>();
     public DbSet<BookLookup> BookLookups => Set<BookLookup>();
+    public DbSet<LlmUsage> LlmUsage => Set<LlmUsage>();
 
     public static DbContextOptions<VibeShelfDb> SqliteOptions(string databasePath) =>
         new DbContextOptionsBuilder<VibeShelfDb>().UseSqlite($"Data Source={databasePath}").Options;

@@ -79,6 +79,8 @@
 	<a href="https://www.reddit.com/r/BooksThatFeelLikeThis/" target="_blank" rel="noreferrer">r/BooksThatFeelLikeThis</a>
 	via the Arctic Shift archive · book data and covers from
 	<a href="https://openlibrary.org" target="_blank" rel="noreferrer">Open Library</a>
+	<br />
+	<a href="/stats">Stats &amp; about</a> · made by <a href="https://johnnys.page" target="_blank" rel="noreferrer">Johnny</a>
 </footer>
 {/if}
 
@@ -175,6 +177,7 @@
 		padding: 40px 20px;
 		font-size: 13px;
 		text-align: center;
+		line-height: 1.9;
 	}
 	/*
 	 * Labels drop out in stages as the bar gets narrower (widths measured, not guessed):

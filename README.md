@@ -86,6 +86,13 @@ Comments are casual ("Firestarter.", "*The Snow Child* by Eowyn Ivey hits some o
   first). A rejected key or exhausted quota stops the run with exit code 2 instead of silently
   extracting nothing.
 
+**Token use is recorded.** Every language-model call is saved to the `LlmUsage` table as soon as it
+returns: the model, input tokens (and how many were cached), output tokens, and an estimated cost.
+Only gpt-6-luna is priced (`LlmPricing`: $0.10 / $0.01 cached / $0.50 per million input / cached
+input / output tokens); calls to other models are saved without a cost. Since the table lives in
+`vibeshelf.db`, the numbers travel with the database to the live site, and the Ingest workflow's
+summary lists this run's calls, tokens and cost, plus the cost to date.
+
 **Extraction is incremental.** Comments are marked once extracted, and a thread that gains comments
 only sends the new ones to the extractor, with the earlier comments they reply to as context.
 Re-sending whole threads used about 3× the input tokens, because threads keep growing for days.
@@ -182,6 +189,15 @@ Ctrl+scroll to zoom, and tap an image to see the books recommended for its vibe.
   in `data/thumbs`. A background job pre-makes missing ones after startup, one at a time
   (`Thumbnails:Warm=false` turns it off). Tiles switch to the full image when zoomed in close.
 
+## Stats
+
+`/stats` shows how much has been collected (vibes, images, comments, books, authors, …), charts of
+vibes per month, genres, publication decades, the
+tokens and estimated cost of book extraction, a short description of the pipeline, and who made
+the site. A ticker under the home page heading scrolls
+through the headline numbers and links there. Everything counts only what the site shows, so the
+numbers match the vibe and book pages.
+
 ## API
 
 | Endpoint | |
@@ -191,6 +207,7 @@ All list, count and search endpoints hide posts marked NSFW on Reddit unless cal
 search page (under the mood tags), which asks for confirmation the first time.
 
 | `GET /api/stats` | counts |
+| `GET /api/stats/details` | counts and chart data for `/stats` and the home page ticker (cached 30 min) |
 | `GET /api/flairs` | post flairs with counts |
 | `GET /api/posts?q=&flair=&sort=top\|books\|discussed\|new&page=` | vibe grid |
 | `GET /api/posts/{id}` | images and ranked books, with the comments that mention them |

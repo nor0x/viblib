@@ -1,5 +1,8 @@
-import { api } from '#lib/api.js';
+import { api, type StatsDetail } from '#lib/api.js';
+import { settings } from '#lib/settings.svelte.js';
 import type { PageLoad } from './$types';
+
+let detail: { nsfw: boolean; promise: Promise<StatsDetail | null> } | undefined;
 
 export const load: PageLoad = async ({ fetch, url }) => {
 	const q = url.searchParams.get('q');
@@ -11,5 +14,10 @@ export const load: PageLoad = async ({ fetch, url }) => {
 		api.flairs(fetch),
 		api.stats(fetch)
 	]);
-	return { posts, flairs, stats, q, flair, sort };
+	// Not awaited: the stats ticker fills in when it arrives instead of holding up the page. Kept
+	// across sort and page changes, so the ticker doesn't restart on every click.
+	if (!detail || detail.nsfw !== settings.nsfw) {
+		detail = { nsfw: settings.nsfw, promise: api.statsDetail(fetch).catch(() => null) };
+	}
+	return { posts, flairs, stats, detail: detail.promise, q, flair, sort };
 };

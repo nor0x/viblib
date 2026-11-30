@@ -395,6 +395,25 @@ public class PipelineRunner(
         var bookLock = new SemaphoreSlim(1);
         var total = 0;
         var done = 0;
+        var calls = new List<LlmUsage>();
+
+        // Saved as soon as the model answers: the call is paid for even if resolving its books
+        // fails or the run is cancelled before the post is saved.
+        async Task SaveUsageAsync(LlmUsage usage)
+        {
+            await bookLock.WaitAsync(CancellationToken.None);
+            try
+            {
+                await using var db = dbFactory();
+                db.LlmUsage.Add(usage);
+                await db.SaveChangesAsync(CancellationToken.None);
+                calls.Add(usage);
+            }
+            finally
+            {
+                bookLock.Release();
+            }
+        }
 
         try
         {
@@ -423,9 +442,10 @@ public class PipelineRunner(
                     List<(BookCandidate Candidate, ResolvedBook Book)> resolved;
                     try
                     {
-                        var candidates = pending.Count == 0 ? [] : await extractor.ExtractAsync(post, pending, context, token);
+                        var extraction = pending.Count == 0 ? new BookExtraction([]) : await extractor.ExtractAsync(post, pending, context, token);
+                        if (extraction.Usage is { } usage) await SaveUsageAsync(usage);
                         // The resolver's throttle bounds Open Library traffic across all posts.
-                        var lookups = await Task.WhenAll(candidates.Select(async c => (Candidate: c, Book: await resolver.ResolveAsync(c, token))));
+                        var lookups = await Task.WhenAll(extraction.Candidates.Select(async c => (Candidate: c, Book: await resolver.ResolveAsync(c, token))));
                         resolved = lookups.Where(x => x.Book is not null).Select(x => (x.Candidate, Book: x.Book!)).ToList();
                     }
                     // A rejected key or exhausted account fails every post alike: stop instead of
@@ -501,6 +521,12 @@ public class PipelineRunner(
             await cache.FlushAsync(db, CancellationToken.None);
         }
         logger.LogInformation("Extract: {Total} recommendations across {Count} posts", total, postIds.Count);
+        if (calls.Count > 0)
+        {
+            logger.LogInformation("Extract: {Calls} model calls, {Input:N0} input tokens ({Cached:N0} cached), {Output:N0} output tokens, about ${Cost:0.00}",
+                calls.Count, calls.Sum(c => (long)c.InputTokens), calls.Sum(c => (long)c.CachedInputTokens),
+                calls.Sum(c => (long)c.OutputTokens), calls.Sum(c => c.CostUsd ?? 0));
+        }
         return total;
     }
 

@@ -20,11 +20,11 @@ public class ClaudeBookExtractor(AnthropicClient client, string model, ILogger<C
     private static readonly Dictionary<string, JsonElement> Schema =
         JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(LlmExtraction.SchemaJson)!;
 
-    public async Task<IReadOnlyList<BookCandidate>> ExtractAsync(
+    public async Task<BookExtraction> ExtractAsync(
         Post post, IReadOnlyList<Comment> comments, IReadOnlyList<Comment> context, CancellationToken ct)
     {
         var relevant = LlmExtraction.RelevantComments(comments);
-        if (relevant.Count == 0) return [];
+        if (relevant.Count == 0) return new BookExtraction([]);
 
         var response = await client.Beta.Messages.Create(new MessageCreateParams
         {
@@ -41,14 +41,18 @@ public class ClaudeBookExtractor(AnthropicClient client, string model, ILogger<C
             Betas = ["server-side-fallback-2026-07-01"],
             Fallbacks = new Default(),
         }, ct);
+        // input_tokens excludes cache reads and writes; the total prompt is all three.
+        var u = response.Usage;
+        var usage = LlmPricing.Usage(post.Id, response.Model.Raw(),
+            u.InputTokens + (u.CacheReadInputTokens ?? 0) + (u.CacheCreationInputTokens ?? 0), u.CacheReadInputTokens ?? 0, u.OutputTokens);
 
         if (response.StopReason == "refusal" || response.StopReason == "max_tokens")
         {
             logger.LogWarning("Claude stopped with {Reason} for post {PostId}; no books extracted", response.StopReason, post.Id);
-            return [];
+            return new BookExtraction([], usage);
         }
 
         var json = string.Concat(response.Content.Select(b => b.Value).OfType<BetaTextBlock>().Select(t => t.Text));
-        return LlmExtraction.Parse(json, relevant);
+        return new BookExtraction(LlmExtraction.Parse(json, relevant), usage);
     }
 }

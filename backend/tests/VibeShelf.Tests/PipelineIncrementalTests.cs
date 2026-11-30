@@ -61,7 +61,21 @@ public sealed class PipelineIncrementalTests : IDisposable
         using var check = NewDb();
         Assert.Equal(["Firestarter", "The Shining"], check.Recommendations.Select(r => r.Book!.Title).OrderBy(t => t).ToList());
         Assert.All(check.Comments, c => Assert.NotNull(c.ExtractedAt));
+        // One saved model call per run, priced.
+        Assert.Equal([1000, 1000], check.LlmUsage.OrderBy(u => u.Id).Select(u => u.InputTokens).ToList());
+        Assert.All(check.LlmUsage, u => Assert.Equal(0.00015, u.CostUsd!.Value, precision: 10));
     }
+
+    [Theory]
+    [InlineData("gpt-6-luna", 1_000_000, 0, 1_000_000, 0.60)]
+    [InlineData("gpt-6-luna-2026-09-22", 1_000_000, 500_000, 0, 0.055)]
+    public void Gpt6Luna_calls_are_priced(string model, long input, long cached, long output, double expected) =>
+        Assert.Equal(expected, LlmPricing.EstimateUsd(model, input, cached, output)!.Value, precision: 10);
+
+    [Theory]
+    [InlineData("gpt-6-luna-pro")]
+    [InlineData("claude-opus-5-5")]
+    public void Other_models_have_no_price(string model) => Assert.Null(LlmPricing.EstimateUsd(model, 1000, 0, 1000));
 
     [Fact]
     public async Task Duplicate_catalog_works_are_merged()
@@ -101,11 +115,12 @@ public sealed class PipelineIncrementalTests : IDisposable
         public List<(string[] Comments, string[] Context)> Calls { get; } = [];
         public string Name => "test";
 
-        public Task<IReadOnlyList<BookCandidate>> ExtractAsync(Post post, IReadOnlyList<Comment> comments, IReadOnlyList<Comment> context, CancellationToken ct)
+        public Task<BookExtraction> ExtractAsync(Post post, IReadOnlyList<Comment> comments, IReadOnlyList<Comment> context, CancellationToken ct)
         {
             Calls.Add(([.. comments.Select(c => c.Id)], [.. context.Select(c => c.Id)]));
-            return Task.FromResult<IReadOnlyList<BookCandidate>>(comments
-                .SelectMany(c => HeuristicCandidateExtractor.Extract(c.Id, c.Body, c.IsTopLevel)).ToList());
+            return Task.FromResult(new BookExtraction(
+                comments.SelectMany(c => HeuristicCandidateExtractor.Extract(c.Id, c.Body, c.IsTopLevel)).ToList(),
+                LlmPricing.Usage(post.Id, "gpt-6-luna", inputTokens: 1000 * comments.Count, cachedInputTokens: 0, outputTokens: 100)));
         }
     }
 

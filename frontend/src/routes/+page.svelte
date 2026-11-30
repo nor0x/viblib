@@ -3,6 +3,7 @@
 	import { page } from '$app/state';
 	import PostCard from '#lib/components/PostCard.svelte';
 	import Pager from '#lib/components/Pager.svelte';
+	import StatsTicker from '#lib/components/StatsTicker.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -34,6 +35,13 @@
 		{data.stats.books.toLocaleString()} books readers matched to them.
 	</p>
 </section>
+
+<!-- Holds its height while loading so the page below doesn't jump. -->
+<div class="ticker-slot">
+	{#await data.detail then detail}
+		{#if detail?.vibes}<StatsTicker stats={detail} />{/if}
+	{/await}
+</div>
 
 <section class="controls container">
 	<form
@@ -100,6 +108,10 @@
 	.hero p {
 		margin: 10px 0 0;
 		font-size: 16px;
+	}
+	.ticker-slot {
+		min-height: 48px;
+		margin: 8px 0 6px;
 	}
 	.controls {
 		display: flex;

@@ -112,6 +112,58 @@ export interface Stats {
 	lastIngestedAt: string | null;
 }
 
+export interface Count {
+	label: string;
+	count: number;
+}
+
+export interface StatsDetail {
+	vibes: number;
+	images: number;
+	comments: number;
+	/** Distinct Reddit accounts that commented. */
+	commenters: number;
+	books: number;
+	authors: number;
+	recommendations: number;
+	genres: number;
+	firstVibeAt: string | null;
+	lastIngestedAt: string | null;
+	/** Every month from the first vibe to the latest ("yyyy-MM"), empty months included. */
+	vibesByMonth: { month: string; vibes: number }[];
+	/** The book suggested for the most different vibes. */
+	mostRecommended: BookRef | null;
+	topGenres: Count[];
+	/** Books by decade of first publication. */
+	decades: Count[];
+	/** Recommendations by how they were found: "heuristic", "claude" or "openai". */
+	extractors: Count[];
+	llm: LlmStats;
+}
+
+/** Language-model calls made by the ingest to find books in comments. */
+export interface LlmStats {
+	calls: number;
+	/** Threads read. */
+	vibes: number;
+	/** All prompt tokens, cached ones included. */
+	inputTokens: number;
+	cachedInputTokens: number;
+	/** Completion tokens, hidden reasoning included. */
+	outputTokens: number;
+	/** Estimated at list price; calls to models without a known price aren't included. */
+	costUsd: number;
+	unpricedCalls: number;
+	/** First recorded call; earlier runs weren't metered. */
+	since: string | null;
+	models: string[];
+	byMonth: { month: string; tokens: number; costUsd: number }[];
+	/** List prices in USD per million tokens the cost is estimated with. */
+	inputPerMillion: number;
+	cachedInputPerMillion: number;
+	outputPerMillion: number;
+}
+
 export interface MoodBook {
 	book: BookSummary;
 	/** How many of the matching vibes this book was recommended for. */
@@ -163,6 +215,7 @@ async function get<T>(fetch: Fetch, path: string, params?: Record<string, string
 
 export const api = {
 	stats: (f: Fetch) => get<Stats>(f, '/stats'),
+	statsDetail: (f: Fetch) => get<StatsDetail>(f, '/stats/details'),
 	flairs: (f: Fetch) => get<Flair[]>(f, '/flairs'),
 	posts: (f: Fetch, params: { q?: string | null; flair?: string | null; sort?: string | null; page?: number }) =>
 		get<PagedResult<PostSummary>>(f, '/posts', params),
@@ -178,6 +231,20 @@ export const api = {
 
 export function redditCommentUrl(permalink: string, commentId: string) {
 	return `${permalink.replace(/\/$/, '')}/${commentId}/`;
+}
+
+/** 1234 → "1,234", 48_213_551 → "48.2M". */
+export function compactNumber(n: number) {
+	if (n >= 1_000_000_000) return `${+(n / 1_000_000_000).toFixed(1)}B`;
+	if (n >= 1_000_000) return `${+(n / 1_000_000).toFixed(1)}M`;
+	if (n >= 10_000) return `${+(n / 1000).toFixed(1)}K`;
+	return n.toLocaleString();
+}
+
+/** Dollars with enough digits to say something: $12.34, $0.42, or $0.0031 and $0.01 below a dime. */
+export function usd(n: number) {
+	if (n > 0 && n < 0.0001) return '<$0.0001';
+	return `$${n >= 0.1 || n === 0 ? n.toFixed(2) : +n.toPrecision(2)}`;
 }
 
 export function timeAgo(iso: string) {

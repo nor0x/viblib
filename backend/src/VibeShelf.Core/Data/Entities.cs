@@ -108,3 +108,21 @@ public class BookLookup
     public string? ResultJson { get; set; }
     public DateTimeOffset LookedUpAt { get; set; }
 }
+
+/// <summary>One language-model call made while extracting books, as reported by the API.</summary>
+public class LlmUsage
+{
+    public int Id { get; set; }
+    /// <summary>The thread that was read.</summary>
+    public required string PostId { get; set; }
+    /// <summary>Model the API says answered, e.g. "gpt-6-luna-2026-09-22".</summary>
+    public required string Model { get; set; }
+    /// <summary>All prompt tokens, cached ones included.</summary>
+    public int InputTokens { get; set; }
+    public int CachedInputTokens { get; set; }
+    /// <summary>Completion tokens, hidden reasoning included.</summary>
+    public int OutputTokens { get; set; }
+    /// <summary>Estimated at list price when the call was made; null for models without a known price.</summary>
+    public double? CostUsd { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+}
