@@ -1,5 +1,7 @@
 <script lang="ts">
+	import { cardRatio } from '#lib/api.js';
 	import BookCover from '#lib/components/BookCover.svelte';
+	import ImageCarousel from '#lib/components/ImageCarousel.svelte';
 	import Mention from '#lib/components/Mention.svelte';
 	import type { PageProps } from './$types';
 
@@ -34,9 +36,13 @@
 	<div class="grid">
 		{#each book.posts as { post, mentions } (post.id)}
 			<article>
-				<a href="/vibes/{post.id}" class="img">
-					<img src={post.cover.url} alt={post.title} loading="lazy" />
-				</a>
+				<ImageCarousel
+					images={post.images?.length ? post.images : [post.cover]}
+					href="/vibes/{post.id}"
+					label={post.title}
+					ratio={cardRatio(post.cover)}
+					total={post.imageCount}
+				/>
 				<div class="body">
 					<a href="/vibes/{post.id}" class="title">{post.title}</a>
 					<Mention mention={mentions[0]} href={null} />
@@ -103,10 +109,6 @@
 		border-radius: var(--radius);
 		overflow: hidden;
 		box-shadow: var(--shadow);
-	}
-	.img img {
-		display: block;
-		width: 100%;
 	}
 	.body {
 		padding: 10px 12px 12px;

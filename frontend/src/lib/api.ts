@@ -229,6 +229,11 @@ export const api = {
 	moodboard: (f: Fetch) => get<BoardImage[]>(f, '/moodboard')
 };
 
+/** Height / width for a card's image frame: the cover's own shape, kept from getting too wide or tall. */
+export function cardRatio(cover: Image) {
+	return cover.width && cover.height ? Math.min(Math.max(cover.height / cover.width, 0.6), 1.6) : 1.25;
+}
+
 export function redditCommentUrl(permalink: string, commentId: string) {
 	return `${permalink.replace(/\/$/, '')}/${commentId}/`;
 }

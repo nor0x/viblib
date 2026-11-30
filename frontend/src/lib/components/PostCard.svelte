@@ -1,13 +1,11 @@
 <script lang="ts">
-	import type { PostSummary } from '#lib/api.js';
+	import { cardRatio, type PostSummary } from '#lib/api.js';
 	import BookCover from './BookCover.svelte';
 	import ImageCarousel from './ImageCarousel.svelte';
 
 	let { post }: { post: PostSummary } = $props();
 
-	const ratio = $derived(
-		post.cover.width && post.cover.height ? Math.min(Math.max(post.cover.height / post.cover.width, 0.6), 1.6) : 1.25
-	);
+	const ratio = $derived(cardRatio(post.cover));
 	const images = $derived(post.images?.length ? post.images : [post.cover]);
 </script>
 
