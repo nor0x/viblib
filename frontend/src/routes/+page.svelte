@@ -28,13 +28,6 @@
 	}
 </script>
 
-<section class="hero container">
-	<h1>Books that <em>feel</em> like this.</h1>
-	<p class="muted">
-		{data.stats.posts.toLocaleString()} moodboards from r/BooksThatFeelLikeThis and the
-		{data.stats.books.toLocaleString()} books readers matched to them.
-	</p>
-</section>
 
 <!-- Holds its height while loading so the page below doesn't jump. -->
 <div class="ticker-slot">
@@ -42,6 +35,15 @@
 		{#if detail?.vibes}<StatsTicker stats={detail} />{/if}
 	{/await}
 </div>
+
+<section class="hero container">
+	<h1>Books that <em>feel</em> like this.</h1>
+	<p class="muted">
+		{data.stats.posts.toLocaleString()} moodboards from r/BooksThatFeelLikeThis
+		and the
+		{data.stats.books.toLocaleString()} books readers matched to them.
+	</p>
+</section>
 
 <section class="controls container">
 	<form
