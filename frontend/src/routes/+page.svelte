@@ -114,6 +114,7 @@
 	.ticker-slot {
 		min-height: 48px;
 		margin: 8px 0 6px;
+		margin-top: 0;
 	}
 	.controls {
 		display: flex;
