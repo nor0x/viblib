@@ -1,8 +1,9 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { api, type PostDetail } from '#lib/api.js';
+	import { api, type Image, type PostDetail } from '#lib/api.js';
 	import { COLUMN_WIDTH, InfiniteMasonry, type BoardImage, type Tile } from '#lib/moodboard.js';
 	import BookCover from '#lib/components/BookCover.svelte';
+	import ImageCarousel from '#lib/components/ImageCarousel.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -32,6 +33,18 @@
 	let detail = $state<PostDetail | null>(null);
 	let loadingDetail = $state(false);
 	let interacted = $state(false);
+
+	// The sheet's carousel: just the tapped image until the post loads, then all of the post's
+	// images, starting on the tapped one. The frame takes the tapped image's own shape.
+	const sheetImages = $derived.by((): Image[] => {
+		if (!selected) return [];
+		const { full, width, height } = selected.image;
+		return detail?.images.length ? detail.images : [{ url: full, width, height, caption: null }];
+	});
+	const sheetStart = $derived(Math.max(0, sheetImages.findIndex((i) => i.url === selected?.image.full)));
+	const sheetRatio = $derived(
+		selected ? Math.min(Math.max(selected.image.height / selected.image.width, 0.5), 1.6) : 1
+	);
 
 	function size() {
 		return { w: viewport?.clientWidth ?? 1, h: viewport?.clientHeight ?? 1 };
@@ -331,7 +344,20 @@
 	{#if selected}
 		<aside class="panel" aria-label="Books for this image">
 			<button class="close" onclick={close} aria-label="Close">×</button>
-			<img class="preview" src={selected.image.full} alt={selected.image.title} />
+			<div class="preview">
+				<!-- Remounts once the post loads, opening on the image that was tapped. -->
+				{#key `${selected.key}:${detail ? 'all' : 'one'}`}
+					<ImageCarousel
+						images={sheetImages}
+						href="/vibes/{selected.image.postId}"
+						label={selected.image.title}
+						ratio={sheetRatio}
+						start={sheetStart}
+						autoplay={false}
+						fit="contain"
+					/>
+				{/key}
+			</div>
 			<h2>{selected.image.title}</h2>
 			<a class="open" href="/vibes/{selected.image.postId}">Open this vibe →</a>
 
@@ -514,12 +540,13 @@
 		cursor: pointer;
 		z-index: 1;
 	}
+	/* The frame has the tapped image's shape; capped in height, images still show whole (contain). */
 	.preview {
-		display: block;
-		width: 100%;
-		max-height: 260px;
-		object-fit: cover;
 		border-radius: 10px;
+		overflow: hidden;
+	}
+	.preview :global(.carousel) {
+		max-height: 420px;
 	}
 	h2 {
 		font-size: 20px;
@@ -578,8 +605,8 @@
 				opacity: 0;
 			}
 		}
-		.preview {
-			max-height: 180px;
+		.preview :global(.carousel) {
+			max-height: 32svh;
 		}
 	}
 </style>

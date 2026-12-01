@@ -11,15 +11,24 @@
 		ratio: number;
 		/** Images the post has in total (may be more than are passed in). */
 		total?: number;
+		/** Slide to open on. */
+		start?: number;
+		/** Advance on its own while on screen. */
+		autoplay?: boolean;
+		/** "contain" shows every image whole (letterboxed) instead of filling the frame. */
+		fit?: 'cover' | 'contain';
 	}
 
-	let { images, href, label, ratio, total = images.length }: Props = $props();
+	let { images, href, label, ratio, total = images.length, start = 0, autoplay = true, fit = 'cover' }: Props = $props();
 
+	// svelte-ignore state_referenced_locally
+	const first = Math.max(0, Math.min(images.length - 1, start));
 	let track = $state<HTMLDivElement>();
-	let index = $state(0);
-	// Slides up to this index have had their image requested: the current one, plus the next once
+	let index = $state(first);
+	// Slides in this range have had their image requested: the current one, plus its neighbours once
 	// the card is on screen.
-	let revealed = $state(0);
+	let revealedFrom = $state(first);
+	let revealedTo = $state(first);
 	let visible = $state(false);
 	let paused = $state(false);
 	// Once someone swipes or clicks the arrows, this card stops advancing on its own.
@@ -29,7 +38,8 @@
 	const many = $derived(images.length > 1);
 
 	function reveal(i: number) {
-		if (i > revealed) revealed = Math.min(i, images.length - 1);
+		if (i > revealedTo) revealedTo = Math.min(i, images.length - 1);
+		if (i < revealedFrom) revealedFrom = Math.max(i, 0);
 	}
 
 	function go(i: number, smooth = true) {
@@ -58,6 +68,7 @@
 		index = Math.max(0, Math.min(images.length - 1, Math.round(position)));
 		// While a swipe is in progress the next slide is already partly visible.
 		reveal(Math.ceil(position) + 1);
+		reveal(Math.floor(position) - 1);
 	}
 
 	function onWheel(e: WheelEvent) {
@@ -74,11 +85,15 @@
 	onMount(() => {
 		reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 		if (!track) return;
+		if (first > 0) track.scrollLeft = first * track.clientWidth;
 		// Only cards that are mostly on screen advance.
 		const observer = new IntersectionObserver(
 			([entry]) => {
 				visible = entry.intersectionRatio >= 0.6;
-				if (entry.isIntersecting) reveal(index + 1);
+				if (entry.isIntersecting) {
+					reveal(index + 1);
+					reveal(index - 1);
+				}
 			},
 			{ threshold: [0, 0.6, 1] }
 		);
@@ -96,7 +111,7 @@
 	});
 
 	$effect(() => {
-		if (!many || !visible || paused || userControlled || reducedMotion) return;
+		if (!autoplay || !many || !visible || paused || userControlled || reducedMotion) return;
 		// Each card gets its own rhythm so the grid doesn't change in lockstep.
 		const timer = setInterval(
 			() => {
@@ -112,6 +127,7 @@
 
 <div
 	class="carousel"
+	class:contain={fit === 'contain'}
 	style:aspect-ratio="1 / {ratio}"
 	role="region"
 	aria-roledescription="carousel"
@@ -130,8 +146,8 @@
 				onkeydown={onKeydown}
 				aria-label={many ? `${label}, image ${i + 1} of ${total}` : label}
 			>
-				{#if i <= revealed}
-					<img src={image.url} alt="" loading={i === 0 ? 'lazy' : 'eager'} draggable="false" />
+				{#if i >= revealedFrom && i <= revealedTo}
+					<img src={image.url} alt="" loading={i === first ? 'lazy' : 'eager'} draggable="false" />
 				{/if}
 			</a>
 		{/each}
@@ -188,6 +204,9 @@
 		object-fit: cover;
 		display: block;
 		user-select: none;
+	}
+	.contain img {
+		object-fit: contain;
 	}
 	.count {
 		position: absolute;
