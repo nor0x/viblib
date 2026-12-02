@@ -123,9 +123,9 @@ public sealed class LiveSite(LiveSiteOptions options, DataPaths paths, ILogger l
     /// Deletes the image, cover and thumbnail folders the site kept in App_Data before images moved
     /// to blob storage. Only for after the switch has been checked on the live site.
     /// </summary>
-    public async Task PurgeMediaFoldersAsync(int connections, CancellationToken ct)
+    public async Task PurgeMediaFoldersAsync(IReadOnlyList<string> folders, int connections, CancellationToken ct)
     {
-        foreach (var name in new[] { "images", "covers", "thumbs" })
+        foreach (var name in folders)
         {
             var remoteDir = $"{AppData}/{name}";
             string[] files;

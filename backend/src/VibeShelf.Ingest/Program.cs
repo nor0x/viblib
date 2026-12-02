@@ -37,7 +37,8 @@ const string Usage = """
                   (--files-only / --database-only do half; --force overwrites a newer live database)
       lock        take the ingest lock without pulling (--force takes over a lock held by another run)
       unlock      release the ingest lock (--force removes someone else's)
-      purge-host-media  delete App_Data/images, covers and thumbs on the host (needs --yes)
+      purge-host-media  delete App_Data/images, covers and thumbs on the host (needs --yes;
+                  --only thumbs,covers limits it to those folders)
       These exit with code 3 when another run holds the lock or published in between.
 
     Options:
@@ -236,7 +237,14 @@ async Task<int> LiveSiteCommandAsync()
                     log.LogError("This deletes App_Data/images, covers and thumbs on the live host. Check the site serves images from blob storage, then add --yes.");
                     return 1;
                 }
-                await live.PurgeMediaFoldersAsync(int.Parse(opts.GetValueOrDefault("concurrency", "4")), CancellationToken.None);
+                string[] media = ["images", "covers", "thumbs"];
+                var folders = opts.TryGetValue("only", out var only) ? only.Split(',', StringSplitOptions.TrimEntries) : media;
+                if (folders.Except(media).ToList() is { Count: > 0 } unknown)
+                {
+                    log.LogError("--only takes images, covers and/or thumbs, not {Unknown}", string.Join(", ", unknown));
+                    return 1;
+                }
+                await live.PurgeMediaFoldersAsync(folders, int.Parse(opts.GetValueOrDefault("concurrency", "4")), CancellationToken.None);
                 break;
             case "pull":
                 live.Lock(owner, force);
