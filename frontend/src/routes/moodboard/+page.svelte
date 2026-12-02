@@ -35,7 +35,8 @@
 	let interacted = $state(false);
 
 	// The sheet's carousel: just the tapped image until the post loads, then all of the post's
-	// images, starting on the tapped one. The frame takes the tapped image's own shape.
+	// images, starting on the tapped one. The frame takes the tapped image's own shape; only very
+	// tall ones (over 2:1) are letterboxed.
 	const sheetImages = $derived.by((): Image[] => {
 		if (!selected) return [];
 		const { full, width, height } = selected.image;
@@ -43,7 +44,7 @@
 	});
 	const sheetStart = $derived(Math.max(0, sheetImages.findIndex((i) => i.url === selected?.image.full)));
 	const sheetRatio = $derived(
-		selected ? Math.min(Math.max(selected.image.height / selected.image.width, 0.5), 1.6) : 1
+		selected ? Math.min(selected.image.height / selected.image.width, 2) : 1
 	);
 
 	function size() {
@@ -525,13 +526,15 @@
 			translate: 24px 0;
 		}
 	}
+	/* Stays in view while the panel scrolls, laid over the image's corner (the negative bottom margin
+	   takes it out of the flow) so the image can use the panel's full width. */
 	.close {
 		position: sticky;
 		top: 0;
-		float: right;
+		display: block;
 		width: 36px;
 		height: 36px;
-		margin: -4px -4px 0 8px;
+		margin: -4px -4px -32px auto;
 		border-radius: 50%;
 		border: 0;
 		background: var(--paper-2);
@@ -547,6 +550,11 @@
 	}
 	.preview :global(.carousel) {
 		max-height: 420px;
+	}
+	/* The close button covers the top right corner, so the image counter goes left. */
+	.preview :global(.count) {
+		right: auto;
+		left: 10px;
 	}
 	h2 {
 		font-size: 20px;
@@ -605,8 +613,13 @@
 				opacity: 0;
 			}
 		}
+		/* Edge to edge across the sheet at the image's own aspect ratio; the sheet scrolls for the books. */
+		.preview {
+			margin: -16px -16px 0;
+			border-radius: 0;
+		}
 		.preview :global(.carousel) {
-			max-height: 32svh;
+			max-height: none;
 		}
 	}
 </style>
