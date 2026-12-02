@@ -1,33 +1,32 @@
 <script lang="ts">
-	import { goto } from '$app/navigation';
-	import { page } from '$app/state';
-	import PostCard from '#lib/components/PostCard.svelte';
-	import Pager from '#lib/components/Pager.svelte';
-	import StatsTicker from '#lib/components/StatsTicker.svelte';
-	import type { PageProps } from './$types';
+	import { goto } from "$app/navigation";
+	import { page } from "$app/state";
+	import PostCard from "#lib/components/PostCard.svelte";
+	import Pager from "#lib/components/Pager.svelte";
+	import StatsTicker from "#lib/components/StatsTicker.svelte";
+	import type { PageProps } from "./$types";
 
 	let { data }: PageProps = $props();
-	let search = $derived(data.q ?? '');
+	let search = $derived(data.q ?? "");
 
 	const sorts = [
-		{ value: 'new', label: 'Newest' }
-		{ value: 'top', label: 'Most loved' },
-		{ value: 'books', label: 'Most books' },
-		{ value: 'discussed', label: 'Most discussed' },
+		{ value: "new", label: "Newest" },
+		{ value: "top", label: "Most loved" },
+		{ value: "books", label: "Most books" },
+		{ value: "discussed", label: "Most discussed" },
 	];
 
 	function update(changes: Record<string, string | null>) {
 		const params = new URLSearchParams(page.url.search);
-		params.delete('page');
+		params.delete("page");
 		for (const [k, v] of Object.entries(changes)) {
 			if (v) params.set(k, v);
 			else params.delete(k);
 		}
 		const qs = params.toString();
-		goto(qs ? `/?${qs}` : '/', { reset: false });
+		goto(qs ? `/?${qs}` : "/", { reset: false });
 	}
 </script>
-
 
 <!-- Holds its height while loading so the page below doesn't jump. -->
 <div class="ticker-slot">
@@ -50,10 +49,16 @@
 		class="search"
 		onsubmit={(e) => {
 			e.preventDefault();
-			if (search.trim()) goto(`/search?q=${encodeURIComponent(search.trim())}`);
+			if (search.trim())
+				goto(`/search?q=${encodeURIComponent(search.trim())}`);
 		}}
 	>
-		<input class="field" type="search" placeholder="Search moods, vibes or books: rainy, gothic, Piranesi…" bind:value={search} />
+		<input
+			class="field"
+			type="search"
+			placeholder="Search moods, vibes or books: rainy, gothic, Piranesi…"
+			bind:value={search}
+		/>
 	</form>
 	<div class="sorts" role="tablist">
 		{#each sorts as s (s.value)}
@@ -62,16 +67,29 @@
 				class:primary={data.sort === s.value}
 				role="tab"
 				aria-selected={data.sort === s.value}
-				onclick={() => update({ sort: s.value === 'top' ? null : s.value })}>{s.label}</button
+				onclick={() =>
+					update({ sort: s.value === "top" ? null : s.value })}
 			>
+				{s.label}
+			</button>
 		{/each}
 	</div>
 </section>
 
 <section class="flairs container">
-	<button class="chip-btn" class:on={!data.flair} onclick={() => update({ flair: null })}>All</button>
+	<button
+		class="chip-btn"
+		class:on={!data.flair}
+		onclick={() => update({ flair: null })}
+	>
+		All
+	</button>
 	{#each data.flairs as f (f.name)}
-		<button class="chip-btn" class:on={data.flair === f.name} onclick={() => update({ flair: f.name })}>
+		<button
+			class="chip-btn"
+			class:on={data.flair === f.name}
+			onclick={() => update({ flair: f.name })}
+		>
 			{f.name} <span>{f.count}</span>
 		</button>
 	{/each}
@@ -84,7 +102,11 @@
 				<PostCard {post} />
 			{/each}
 		</div>
-		<Pager page={data.posts.page} pageSize={data.posts.pageSize} total={data.posts.total} />
+		<Pager
+			page={data.posts.page}
+			pageSize={data.posts.pageSize}
+			total={data.posts.total}
+		/>
 	{:else}
 		<div class="empty">
 			{#if data.stats.posts === 0}
