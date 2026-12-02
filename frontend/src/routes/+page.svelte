@@ -10,10 +10,10 @@
 	let search = $derived(data.q ?? '');
 
 	const sorts = [
+		{ value: 'new', label: 'Newest' }
 		{ value: 'top', label: 'Most loved' },
 		{ value: 'books', label: 'Most books' },
 		{ value: 'discussed', label: 'Most discussed' },
-		{ value: 'new', label: 'Newest' }
 	];
 
 	function update(changes: Record<string, string | null>) {

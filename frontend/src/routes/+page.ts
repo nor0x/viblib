@@ -7,7 +7,7 @@ let detail: { nsfw: boolean; promise: Promise<StatsDetail | null> } | undefined;
 export const load: PageLoad = async ({ fetch, url }) => {
 	const q = url.searchParams.get('q');
 	const flair = url.searchParams.get('flair');
-	const sort = url.searchParams.get('sort') ?? 'top';
+	const sort = url.searchParams.get('sort') ?? 'new';
 	const page = Number(url.searchParams.get('page') ?? 1);
 	const [posts, flairs, stats] = await Promise.all([
 		api.posts(fetch, { q, flair, sort, page }),
