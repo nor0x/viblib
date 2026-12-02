@@ -85,8 +85,9 @@ public static class Endpoints
                 var shown = Shown(all);
                 var posts = await VisiblePosts(db, all).Select(p => new { p.CreatedUtc, p.Flair }).ToListAsync();
                 var recs = await db.Recommendations.Where(shown).Select(r => new { r.PostId, r.BookId, r.Extractor }).ToListAsync();
-                var bookIds = recs.Select(r => r.BookId).Distinct().ToList();
-                var books = await db.Books.Where(b => bookIds.Contains(b.Id)).ToDictionaryAsync(b => b.Id);
+                // A subquery, not bookIds.Contains(...): EF sends one SQL parameter per id, and SQLite
+                // refuses more than 32,766, which the catalog passed with the 2025 backfill.
+                var books = await db.Books.AsNoTracking().Where(b => b.Recommendations.AsQueryable().Any(shown)).ToDictionaryAsync(b => b.Id);
                 var comments = db.Comments.Where(c => (all || !c.Post!.Over18) && c.Post!.Images.Any(i => i.LocalFile != null));
 
                 var vibesPerBook = recs.GroupBy(r => r.BookId)
