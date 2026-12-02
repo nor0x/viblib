@@ -6,7 +6,10 @@ using VibeShelf.Core;
 
 namespace VibeShelf.Ingest;
 
-/// <summary>SFTP access to the deployed site (MonsterASP), from MONSTERASP_* environment variables.</summary>
+/// <summary>
+/// SFTP access to the deployed site (MonsterASP), from MONSTERASP_* environment variables. Only the
+/// database and the lock live there; images are on blob storage (<see cref="BlobStore"/>).
+/// </summary>
 public sealed record LiveSiteOptions(string Host, int Port, string User, string Password, string Root)
 {
     public static LiveSiteOptions? FromEnvironment()
@@ -117,45 +120,38 @@ public sealed class LiveSite(LiveSiteOptions options, DataPaths paths, ILogger l
     }
 
     /// <summary>
-    /// Uploads images and covers the site doesn't have yet. Safe while the site is up: the live
-    /// database doesn't reference them until the database itself is pushed.
+    /// Deletes the image, cover and thumbnail folders the site kept in App_Data before images moved
+    /// to blob storage. Only for after the switch has been checked on the live site.
     /// </summary>
-    public async Task PushFilesAsync(int connections, CancellationToken ct)
+    public async Task PurgeMediaFoldersAsync(int connections, CancellationToken ct)
     {
-        foreach (var (local, name) in new[] { (paths.Images, "images"), (paths.Covers, "covers") })
+        foreach (var name in new[] { "images", "covers", "thumbs" })
         {
-            if (!Directory.Exists(local)) continue;
             var remoteDir = $"{AppData}/{name}";
-            string[] missing;
+            string[] files;
             using (var sftp = Connect())
             {
-                EnsureDirectory(sftp, remoteDir);
-                var existing = sftp.ListDirectory(remoteDir).Select(f => f.Name).ToHashSet();
-                missing = Directory.EnumerateFiles(local).Select(Path.GetFileName).OfType<string>()
-                    .Where(f => !f.EndsWith(".tmp") && !existing.Contains(f)).ToArray();
+                if (!sftp.Exists(remoteDir)) continue;
+                files = sftp.ListDirectory(remoteDir).Where(f => f.IsRegularFile).Select(f => f.FullName).ToArray();
             }
-            logger.LogInformation("Uploading {Count} new {Kind}", missing.Length, name);
-            if (missing.Length == 0) continue;
-
+            logger.LogInformation("Deleting {Count} files in {Dir}", files.Length, remoteDir);
             var done = 0;
-            // One SFTP session per worker; a single session doesn't run transfers in parallel.
-            await Parallel.ForEachAsync(Partition(missing, connections), ct, async (batch, token) =>
+            // One SFTP session per worker; a single session doesn't run requests in parallel.
+            await Parallel.ForEachAsync(Partition(files, connections), ct, async (batch, token) =>
             {
                 using var sftp = Connect();
                 foreach (var file in batch)
                 {
                     token.ThrowIfCancellationRequested();
-                    var target = $"{remoteDir}/{file}";
-                    // Upload under a temporary name: an interrupted upload must not leave a truncated
-                    // file that later runs would skip as "already there".
-                    await using (var fs = File.OpenRead(Path.Combine(local, file)))
-                        await sftp.UploadFileAsync(fs, target + ".part", token);
-                    if (sftp.Exists(target)) sftp.DeleteFile(target);
-                    sftp.RenameFile(target + ".part", target);
-                    if (Interlocked.Increment(ref done) % 500 == 0) logger.LogInformation("  {Done}/{Count} {Kind}", done, missing.Length, name);
+                    await sftp.DeleteFileAsync(file, token);
+                    if (Interlocked.Increment(ref done) % 1000 == 0) logger.LogInformation("  {Done}/{Count} {Kind}", done, files.Length, name);
                 }
             });
-            logger.LogInformation("Uploaded {Count} {Kind}", done, name);
+            using (var sftp = Connect())
+            {
+                if (!sftp.ListDirectory(remoteDir).Any(f => f.Name is not ("." or ".."))) sftp.DeleteDirectory(remoteDir);
+            }
+            logger.LogInformation("Deleted {Dir}", remoteDir);
         }
     }
 

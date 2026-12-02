@@ -60,10 +60,9 @@ jobs:
           test -f release_folder/web.config
           test -f release_folder/VibeShelf.Api.exe
           test -f release_folder/e_sqlite3.dll
-          # Native image library for moodboard thumbnails (32-bit, like the app pool).
-          test -f release_folder/libSkiaSharp.dll
-          # Points the app at App_Data for the database, images and covers.
+          # Points the app at App_Data for the database, and at the blob container for images.
           grep -q '"DataDirectory": "App_Data"' release_folder/appsettings.Production.json
+          grep -q '"BaseUrl": "https://' release_folder/appsettings.Production.json
 
       - name: Upload release
         uses: actions/upload-artifact@v7

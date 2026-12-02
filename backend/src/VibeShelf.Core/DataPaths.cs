@@ -6,9 +6,24 @@ public record DataPaths(string Root)
     public string Database => Path.Combine(Root, "vibeshelf.db");
     public string Images => Path.Combine(Root, "images");
     public string Covers => Path.Combine(Root, "covers");
+    public string Thumbs => Path.Combine(Root, "thumbs");
 
     /// <summary>File name of a cached Open Library cover (medium size).</summary>
-    public static string CoverFile(long coverId) => $"{coverId}-M.jpg";
+    public static string CoverFile(long coverId) => $"{coverId}-M.webp";
+
+    /// <summary>File name of the moodboard thumbnail for a post image (always WebP, even for GIFs).</summary>
+    public static string ThumbFile(string imageFile) => Path.ChangeExtension(imageFile, ".webp");
+
+    /// <summary>
+    /// Writes under a temporary name and moves it into place, so a half-written file is never
+    /// served or uploaded (uploads skip *.tmp).
+    /// </summary>
+    public static async Task WriteAtomicAsync(string path, byte[] bytes, CancellationToken ct)
+    {
+        var temp = $"{path}.{Guid.NewGuid():N}.tmp";
+        await File.WriteAllBytesAsync(temp, bytes, ct);
+        File.Move(temp, path, overwrite: true);
+    }
 
     public const string UserAgent = "VibeShelf/0.1 (r/BooksThatFeelLikeThis archive)";
 

@@ -58,7 +58,9 @@ public sealed class CoverDownloadTests : IDisposable
         using var db = NewDb();
         Assert.NotNull(db.Books.Single(b => b.Id == 1).CoverCachedAt);
         Assert.NotNull(db.Books.Single(b => b.Id == 3).CoverCachedAt);
-        Assert.True(File.Exists(Path.Combine(_paths.Covers, "101-M.jpg")));
+        // Stored as WebP.
+        var cover = File.ReadAllBytes(Path.Combine(_paths.Covers, "101-M.webp"));
+        Assert.Equal("WEBP", System.Text.Encoding.ASCII.GetString(cover, 8, 4));
         // A placeholder means there is no image: the id is dropped so later runs stop asking.
         Assert.Null(db.Books.Single(b => b.Id == 2).CoverId);
 
@@ -101,6 +103,7 @@ public sealed class CoverDownloadTests : IDisposable
 
     private sealed class ScriptedCovers(int refuseFirst, long[] placeholderFor, TimeSpan? retryAfter = null) : HttpMessageHandler
     {
+        private static readonly byte[] Cover = TestImages.Jpeg(180, 270);
         private int _requests;
         private DateTimeOffset? _firstRefusal;
         private readonly ConcurrentQueue<DateTimeOffset> _times = new();
@@ -129,8 +132,8 @@ public sealed class CoverDownloadTests : IDisposable
                 return Task.FromResult(refused);
             }
             Served.Enqueue(id);
-            var size = placeholderFor.Contains(id) ? 100 : 5000;
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[size]) });
+            var body = placeholderFor.Contains(id) ? new byte[100] : Cover;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(body) });
         }
     }
 }

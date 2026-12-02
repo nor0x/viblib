@@ -157,11 +157,15 @@ public class PipelineRunner(
         return total;
     }
 
-    /// <summary>Stage 3: download images so the archive survives deleted Reddit posts.</summary>
+    /// <summary>
+    /// Stage 3: download images so the archive survives deleted Reddit posts. Each is stored as WebP
+    /// (animations as they came) next to a 400px WebP thumbnail for the moodboard.
+    /// </summary>
     public async Task<int> DownloadImagesAsync(int concurrency, CancellationToken ct)
     {
         var imageDirectory = paths.Images;
         Directory.CreateDirectory(imageDirectory);
+        Directory.CreateDirectory(paths.Thumbs);
         List<PostImage> pending;
         await using (var db = dbFactory())
         {
@@ -179,17 +183,19 @@ public class PipelineRunner(
                         var url = img.PreviewUrl ?? img.SourceUrl;
                         using var response = await imageHttp.GetAsync(url, token);
                         response.EnsureSuccessStatusCode();
-                        var ext = response.Content.Headers.ContentType?.MediaType switch
+                        var bytes = await response.Content.ReadAsByteArrayAsync(token);
+                        if (ImageEncoder.Encode(bytes) is not { } encoded)
                         {
-                            "image/png" => ".png",
-                            "image/gif" => ".gif",
-                            "image/webp" => ".webp",
-                            _ => ".jpg",
-                        };
-                        var file = $"{img.PostId}-{img.Position}{ext}";
-                        await using (var fs = File.Create(Path.Combine(imageDirectory, file)))
-                            await response.Content.CopyToAsync(fs, token);
+                            img.DownloadError = "not a readable image";
+                            logger.LogWarning("Image {Url} could not be decoded", img.SourceUrl);
+                            return;
+                        }
+                        var file = $"{img.PostId}-{img.Position}{encoded.Extension}";
+                        await DataPaths.WriteAtomicAsync(Path.Combine(paths.Thumbs, DataPaths.ThumbFile(file)), encoded.Thumb, token);
+                        await DataPaths.WriteAtomicAsync(Path.Combine(imageDirectory, file), encoded.Full, token);
                         img.LocalFile = file;
+                        img.Width ??= encoded.Width;
+                        img.Height ??= encoded.Height;
                         img.DownloadedAt = DateTimeOffset.UtcNow;
                         Interlocked.Increment(ref ok);
                     }
@@ -299,14 +305,14 @@ public class PipelineRunner(
                         continue;
                     }
                     var bytes = await response.Content.ReadAsByteArrayAsync(stop.Token);
-                    if (bytes.Length < 1000)
+                    // Under 1 KB is Open Library's placeholder for ids without an image; something that
+                    // doesn't decode is no more use. Either way there is no cover to get.
+                    if (bytes.Length < 1000 || ImageEncoder.EncodeStill(bytes) is not { } webp)
                     {
-                        // Open Library's placeholder for ids without an image: there is no cover to get.
                         noCover.Add(coverId);
                         continue;
                     }
-                    await File.WriteAllBytesAsync(target + ".tmp", bytes, stop.Token);
-                    File.Move(target + ".tmp", target, overwrite: true);
+                    await DataPaths.WriteAtomicAsync(target, webp, stop.Token);
                     cached.Add(coverId);
                     lock (gate)
                     {

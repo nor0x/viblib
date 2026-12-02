@@ -18,8 +18,9 @@ builder.Services.AddDbContext<VibeShelfDb>(o => o
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase);
 builder.Services.AddProblemDetails();
 builder.Services.AddMemoryCache();
-builder.Services.AddSingleton<Thumbnails>();
-builder.Services.AddHostedService<ThumbnailWarmer>();
+// Production serves images, thumbnails and covers from the Azure blob container; locally (unset)
+// this app serves them from the data directory.
+var mediaBase = builder.Configuration["Images:BaseUrl"] ?? "";
 
 var app = builder.Build();
 
@@ -31,23 +32,21 @@ await using (var scope = app.Services.CreateAsyncScope())
 
 app.UseExceptionHandler();
 
-Directory.CreateDirectory(paths.Images);
-app.UseStaticFiles(new StaticFileOptions
+if (string.IsNullOrWhiteSpace(mediaBase))
 {
-    FileProvider = new PhysicalFileProvider(paths.Images),
-    RequestPath = "/images",
-    OnPrepareResponse = ctx => ctx.Context.Response.Headers.CacheControl = "public, max-age=604800, immutable",
-});
+    foreach (var (dir, path) in new[] { (paths.Images, "/images"), (paths.Thumbs, "/thumbs"), (paths.Covers, "/covers") })
+    {
+        Directory.CreateDirectory(dir);
+        app.UseStaticFiles(new StaticFileOptions
+        {
+            FileProvider = new PhysicalFileProvider(dir),
+            RequestPath = path,
+            OnPrepareResponse = ctx => ctx.Context.Response.Headers.CacheControl = "public, max-age=604800, immutable",
+        });
+    }
+}
 
-Directory.CreateDirectory(paths.Covers);
-app.UseStaticFiles(new StaticFileOptions
-{
-    FileProvider = new PhysicalFileProvider(paths.Covers),
-    RequestPath = "/covers",
-    OnPrepareResponse = ctx => ctx.Context.Response.Headers.CacheControl = "public, max-age=2592000, immutable",
-});
-
-app.MapVibeShelfApi(paths);
+app.MapVibeShelfApi(mediaBase);
 
 // In production the SvelteKit build (adapter-static) is copied to wwwroot and served from here.
 if (Directory.Exists(Path.Combine(app.Environment.ContentRootPath, "wwwroot")))

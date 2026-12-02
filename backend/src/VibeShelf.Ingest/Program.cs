@@ -21,17 +21,23 @@ const string Usage = """
       run         all stages below, in order (default)
       sync        fetch image posts from the Arctic Shift archive
       comments    fetch comment threads for posts that don't have them yet
-      images      download post images to the data directory
+      images      download post images to the data directory (as WebP, with 400px thumbnails)
       extract     find book recommendations in comments and match them to Open Library
       covers      cache Open Library cover images for recommended books
       index       rebuild the search index (also done at the end of every command)
+      migrate-images  one-off: convert pre-WebP images and covers in the data directory, upload them
+                  to blob storage and update the database (then push --database-only); falls back to
+                  MONSTERASP_URL for files missing locally
 
-    Live site (SFTP; needs MONSTERASP_HOST, MONSTERASP_USERNAME, MONSTERASP_PASSWORD):
+    Live site (SFTP; needs MONSTERASP_HOST, MONSTERASP_USERNAME, MONSTERASP_PASSWORD;
+    images go to Azure blob storage and need AZURE_BLOB_SAS_URL):
       pull        take the ingest lock and download the live database into the data directory
-      push        upload new images and covers, swap in the database, release the lock
+      push        upload new images, thumbnails and covers to blob storage, swap in the database,
+                  release the lock
                   (--files-only / --database-only do half; --force overwrites a newer live database)
       lock        take the ingest lock without pulling (--force takes over a lock held by another run)
       unlock      release the ingest lock (--force removes someone else's)
+      purge-host-media  delete App_Data/images, covers and thumbs on the host (needs --yes)
       These exit with code 3 when another run holds the lock or published in between.
 
     Options:
@@ -58,8 +64,8 @@ if (opts.ContainsKey("help") || opts.ContainsKey("h"))
 }
 
 var command = opts.GetValueOrDefault("_command", "run");
-if (command is not ("run" or "sync" or "comments" or "images" or "extract" or "covers" or "index"
-    or "pull" or "push" or "lock" or "unlock"))
+if (command is not ("run" or "sync" or "comments" or "images" or "extract" or "covers" or "index" or "migrate-images"
+    or "pull" or "push" or "lock" or "unlock" or "purge-host-media"))
 {
     Console.Error.WriteLine($"Unknown command '{command}'.\n\n{Usage}");
     return 1;
@@ -73,8 +79,15 @@ using var loggerFactory = LoggerFactory.Create(b => b
     .AddFilter("Microsoft.EntityFrameworkCore", LogLevel.Warning));
 var log = loggerFactory.CreateLogger("ingest");
 
-if (command is "pull" or "push" or "lock" or "unlock")
+if (command is "pull" or "push" or "lock" or "unlock" or "purge-host-media")
     return await LiveSiteCommandAsync();
+
+var blobs = BlobStore.FromEnvironment(loggerFactory.CreateLogger<BlobStore>());
+if (command == "migrate-images" && blobs is null)
+{
+    log.LogError("Set {Variable} (e.g. in .env) to upload images to blob storage.", BlobStore.SasVariable);
+    return 1;
+}
 
 var dbOptions = VibeShelfDb.SqliteOptions(paths.Database);
 await using (var db = new VibeShelfDb(dbOptions))
@@ -146,6 +159,12 @@ try
         await runner.ExtractBooksAsync(extractor, force, concurrency, ct);
     }
     if (command is "run" or "covers") await runner.DownloadCoversAsync(ct);
+    if (command == "migrate-images")
+    {
+        var siteUrl = Environment.GetEnvironmentVariable("MONSTERASP_URL") is { Length: > 0 } url ? url : null;
+        await new ImageMigration(() => new VibeShelfDb(dbOptions), paths, blobs!, http, siteUrl, loggerFactory.CreateLogger<ImageMigration>())
+            .RunAsync(Math.Max(concurrency, 8), ct);
+    }
 }
 catch (OperationCanceledException) when (timeLimit.IsCancellationRequested && !cts.IsCancellationRequested)
 {
@@ -211,13 +230,28 @@ async Task<int> LiveSiteCommandAsync()
             case "unlock":
                 live.Unlock(owner, force);
                 break;
+            case "purge-host-media":
+                if (!opts.ContainsKey("yes"))
+                {
+                    log.LogError("This deletes App_Data/images, covers and thumbs on the live host. Check the site serves images from blob storage, then add --yes.");
+                    return 1;
+                }
+                await live.PurgeMediaFoldersAsync(int.Parse(opts.GetValueOrDefault("concurrency", "4")), CancellationToken.None);
+                break;
             case "pull":
                 live.Lock(owner, force);
                 live.PullDatabase();
                 break;
             case "push":
                 if (!opts.ContainsKey("database-only"))
-                    await live.PushFilesAsync(int.Parse(opts.GetValueOrDefault("concurrency", "4")), CancellationToken.None);
+                {
+                    if (BlobStore.FromEnvironment(loggerFactory.CreateLogger<BlobStore>()) is not { } blobStore)
+                    {
+                        log.LogError("Set {Variable} (e.g. in .env) to upload images to blob storage.", BlobStore.SasVariable);
+                        return 1;
+                    }
+                    await blobStore.PushMissingAsync(paths, CancellationToken.None);
+                }
                 if (!opts.ContainsKey("files-only"))
                 {
                     await live.PushDatabaseAsync(force, CancellationToken.None);
@@ -234,7 +268,7 @@ async Task<int> LiveSiteCommandAsync()
     }
     // Missing pull, wrong password, host unreachable: a clear message, not a stack trace.
     catch (Exception ex) when (ex is InvalidOperationException or Renci.SshNet.Common.SshException
-                                   or System.Net.Sockets.SocketException or IOException)
+                                   or System.Net.Sockets.SocketException or IOException or Azure.RequestFailedException)
     {
         log.LogError("{Command} failed: {Message}", command, ex.Message);
         return 1;

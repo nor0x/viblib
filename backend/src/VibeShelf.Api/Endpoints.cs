@@ -56,11 +56,12 @@ public record MoodboardImageDto(string PostId, string Title, string Thumb, strin
 
 public static class Endpoints
 {
-    private static DataPaths _paths = null!;
+    /// <summary>Where images, thumbs and covers are served from: the blob container in production, "" (this app) locally.</summary>
+    private static string _mediaBase = "";
 
-    public static void MapVibeShelfApi(this WebApplication app, DataPaths paths)
+    public static void MapVibeShelfApi(this WebApplication app, string mediaBase)
     {
-        _paths = paths;
+        _mediaBase = mediaBase.TrimEnd('/');
         var api = app.MapGroup("/api");
 
         api.MapGet("/stats", async (VibeShelfDb db, bool? nsfw) =>
@@ -285,16 +286,9 @@ public static class Endpoints
                 .Take(Math.Clamp(count ?? 1500, 50, 3000))
                 .Select(i => new { i.PostId, i.Post!.Title, i.LocalFile, i.Width, i.Height })
                 .ToListAsync())
-            .Select(i => new MoodboardImageDto(i.PostId, i.Title, $"/thumbs/{i.LocalFile}", $"/images/{i.LocalFile}",
+            .Select(i => new MoodboardImageDto(i.PostId, i.Title, Media("thumbs", DataPaths.ThumbFile(i.LocalFile!)), Media("images", i.LocalFile!),
                 i.Width ?? 800, i.Height ?? 1000))
             .ToList());
-
-        app.MapGet("/thumbs/{file}", async (string file, Thumbnails thumbnails, HttpContext http) =>
-        {
-            if (await thumbnails.GetAsync(file) is not { } path) return Results.NotFound();
-            http.Response.Headers.CacheControl = "public, max-age=604800";
-            return Results.File(path, "image/jpeg");
-        });
 
         // Mood words that find something, with how many vibes each matches, for the search page.
         api.MapGet("/search/moods", async (VibeShelfDb db, IMemoryCache cache, bool? nsfw) =>
@@ -329,7 +323,7 @@ public static class Endpoints
                     .Select(r => new MentionDto(r.CommentId, r.Author, r.Score, r.Body, r.MentionText, r.Confidence, r.Extractor)).ToList()))
                 .OrderByDescending(p => p.Post.Score)
                 .ToList();
-            return Results.Ok(new BookDetailDto(book.Id, book.Title, book.Author, CoverUrl(book.CoverId), book.FirstPublishYear,
+            return Results.Ok(new BookDetailDto(book.Id, book.Title, book.Author, CoverUrl(book), book.FirstPublishYear,
                 OpenLibraryUrl(book), posts.Sum(p => p.Mentions.Count), posts));
         });
     }
@@ -406,12 +400,12 @@ public static class Endpoints
                 .ToListAsync())
             .Where(x => x.File != null)
             .GroupBy(x => x.BookId)
-            .ToDictionary(g => g.Key, g => g.Select(x => $"/images/{x.File}").Distinct().Take(4).ToList());
+            .ToDictionary(g => g.Key, g => g.Select(x => Media("images", x.File!)).Distinct().Take(4).ToList());
 
         return ids.Where(rows.ContainsKey).Select(id =>
         {
             var r = rows[id];
-            return new BookSummaryDto(r.Book.Id, r.Book.Title, r.Book.Author, CoverUrl(r.Book.CoverId), r.Book.FirstPublishYear,
+            return new BookSummaryDto(r.Book.Id, r.Book.Title, r.Book.Author, CoverUrl(r.Book), r.Book.FirstPublishYear,
                 r.PostCount, r.MentionCount, vibeImages.GetValueOrDefault(id) ?? []);
         }).ToList();
     }
@@ -478,17 +472,19 @@ public static class Endpoints
     }
 
     private static ImageDto ToImage(PostImage i) =>
-        new(i.LocalFile is not null ? $"/images/{i.LocalFile}" : i.SourceUrl, i.Width, i.Height, i.Caption);
+        new(i.LocalFile is not null ? Media("images", i.LocalFile) : i.SourceUrl, i.Width, i.Height, i.Caption);
 
-    private static BookRefDto ToRef(Book b) => new(b.Id, b.Title, b.Author, CoverUrl(b.CoverId));
+    private static BookRefDto ToRef(Book b) => new(b.Id, b.Title, b.Author, CoverUrl(b));
 
-    /// <summary>Locally cached cover when the pipeline has fetched it, otherwise Open Library's.</summary>
-    private static string? CoverUrl(long? coverId, string size = "M")
+    private static string Media(string folder, string file) => $"{_mediaBase}/{folder}/{file}";
+
+    /// <summary>Our copy of the cover once the pipeline has cached it, otherwise Open Library's.</summary>
+    private static string? CoverUrl(Book b) => b.CoverId switch
     {
-        if (coverId is not { } id) return null;
-        if (size == "M" && File.Exists(Path.Combine(_paths.Covers, DataPaths.CoverFile(id)))) return $"/covers/{DataPaths.CoverFile(id)}";
-        return $"https://covers.openlibrary.org/b/id/{id}-{size}.jpg";
-    }
+        null => null,
+        { } id when b.CoverCachedAt is not null => Media("covers", DataPaths.CoverFile(id)),
+        { } id => $"https://covers.openlibrary.org/b/id/{id}-M.jpg",
+    };
 
     private static string? OpenLibraryUrl(Book b) => b.OpenLibraryKey is null ? null : $"https://openlibrary.org{b.OpenLibraryKey}";
 }
