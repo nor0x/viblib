@@ -41,14 +41,62 @@
 			<span class="name">Vibe Shelf</span>
 		</a>
 		<nav>
-			<a href="/" class:active={!isBooks && !isSearch && !isBoard}>Vibes</a>
+			<a href="/" class:active={!isBooks && !isSearch && !isBoard}>
+				Vibes
+			</a>
 			<a href="/books" class:active={isBooks}>Books</a>
-			<a href="/moodboard" class="board-link" class:active={isBoard} aria-label="Moodboard">
-				<svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">
-					<rect x="3" y="3" width="8" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2" />
-					<rect x="13" y="3" width="8" height="6" rx="2" fill="none" stroke="currentColor" stroke-width="2" />
-					<rect x="3" y="15" width="8" height="6" rx="2" fill="none" stroke="currentColor" stroke-width="2" />
-					<rect x="13" y="11" width="8" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2" />
+			<a
+				href="/moodboard"
+				class="board-link"
+				class:active={isBoard}
+				aria-label="Moodboard"
+			>
+				<svg
+					viewBox="0 0 24 24"
+					width="17"
+					height="17"
+					aria-hidden="true"
+				>
+					<rect
+						x="3"
+						y="3"
+						width="8"
+						height="10"
+						rx="2"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+					/>
+					<rect
+						x="13"
+						y="3"
+						width="8"
+						height="6"
+						rx="2"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+					/>
+					<rect
+						x="3"
+						y="15"
+						width="8"
+						height="6"
+						rx="2"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+					/>
+					<rect
+						x="13"
+						y="11"
+						width="8"
+						height="10"
+						rx="2"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+					/>
 				</svg>
 				<span class="label">Moodboard</span>
 			</a>
