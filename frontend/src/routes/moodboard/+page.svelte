@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
 	import { api, type Image, type PostDetail } from '#lib/api.js';
 	import { COLUMN_WIDTH, InfiniteMasonry, type BoardImage, type Tile } from '#lib/moodboard.js';
 	import BookCover from '#lib/components/BookCover.svelte';
@@ -16,7 +18,10 @@
 	let viewport = $state<HTMLDivElement>();
 	let world = $state<HTMLDivElement>();
 	let seed = $state(Math.floor(Math.random() * 1e9));
-	const masonry = $derived(new InfiniteMasonry(data.images, seed));
+	// Opened from a link to one image (?post=…&image=…): that image starts the wall, selected.
+	// svelte-ignore state_referenced_locally
+	let focus = $state(data.focus);
+	const masonry = $derived(new InfiniteMasonry(data.images, seed, focus?.image));
 
 	// The view: screen = world * scale + translation. Kept out of $state and applied straight to
 	// the DOM, so dragging doesn't re-render anything.
@@ -112,6 +117,7 @@
 	}
 
 	function shuffle() {
+		focus = null;
 		seed = Math.floor(Math.random() * 1e9);
 		rendered = { left: 0, top: 0, right: 0, bottom: 0 };
 		queueMicrotask(() => render(true));
@@ -246,10 +252,12 @@
 		schedule();
 	}
 
-	async function open(tile: Tile) {
+	/** Shows the tile's sheet; `post` when its post is already loaded. */
+	async function open(tile: Tile, post?: PostDetail) {
 		selected = { key: tile.key, image: tile.image };
 		interacted = true;
-		detail = null;
+		detail = post ?? null;
+		if (post) return;
 		loadingDetail = true;
 		try {
 			const post = await api.post(fetch, tile.image.postId);
@@ -263,10 +271,24 @@
 		selected = null;
 		detail = null;
 		viewport?.focus();
+		// Drop ?post=…&image=…, so a reload starts a fresh wall rather than reopening the image.
+		if (page.url.search) goto('/moodboard', { shallow: true, replace: true });
+	}
+
+	/** Centres the view on the image the board was opened for, and selects it. */
+	function showFocus() {
+		if (!focus) return;
+		const tile = masonry.firstTile();
+		const { w, h } = size();
+		tx = w / 2 - (tile.x + tile.w / 2) * scale;
+		ty = h / 2 - (tile.y + tile.h / 2) * scale;
+		render(true);
+		open(tile, focus.detail);
 	}
 
 	onMount(() => {
 		reset();
+		showFocus();
 		const el = viewport!;
 		// Non-passive so the page itself never scrolls or zooms under the board.
 		el.addEventListener('wheel', onWheel, { passive: false });

@@ -18,6 +18,13 @@ export interface Tile {
 	image: BoardImage;
 }
 
+/** An image's file name, which is how links name it: /moodboard?post=…&image=… opens the board on it. */
+export const imageFile = (url: string) => url.slice(url.lastIndexOf('/') + 1);
+
+/** Link to the moodboard, opened on this image. */
+export const boardHref = (image: BoardImage) =>
+	`/moodboard?post=${encodeURIComponent(image.postId)}&image=${encodeURIComponent(imageFile(image.full))}`;
+
 export const COLUMN_WIDTH = 240;
 export const GAP = 8;
 const PITCH = COLUMN_WIDTH + GAP;
@@ -55,10 +62,18 @@ export class InfiniteMasonry {
 	private stride: number;
 	private seed: number;
 
-	constructor(images: BoardImage[], seed = 1) {
+	/** `first`, if given, is the tile at column 0, position 0 (see {@link firstTile}). */
+	constructor(images: BoardImage[], seed = 1, first?: BoardImage) {
 		this.seed = seed;
-		this.order = shuffled(images, seed);
+		this.order = first ? [first, ...shuffled(images.filter((i) => i.full !== first.full), seed)] : shuffled(images, seed);
 		this.stride = bestStride(this.order.length);
+	}
+
+	/** The tile at column 0, position 0: the first image of the order. */
+	firstTile(): Tile {
+		const col = this.column(0);
+		this.extendDown(col, 0, col.downEnd + 1);
+		return col.down[0];
 	}
 
 	/** All tiles that overlap the given world rectangle. */

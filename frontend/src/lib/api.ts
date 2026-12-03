@@ -228,7 +228,8 @@ export const api = {
 	book: (f: Fetch, id: number) => get<BookDetail>(f, `/books/${id}`),
 	search: (f: Fetch, q: string, vibes?: number) => get<SearchResult>(f, '/search', { q, vibes }),
 	moods: (f: Fetch) => get<Mood[]>(f, '/search/moods'),
-	moodboard: (f: Fetch) => get<BoardImage[]>(f, '/moodboard')
+	/** A random sample of images: `count` of them (50–3000; 1500 by default). */
+	moodboard: (f: Fetch, count?: number) => get<BoardImage[]>(f, '/moodboard', { count })
 };
 
 /** Height / width for a card's image frame: the cover's own shape, kept from getting too wide or tall. */

@@ -1,9 +1,11 @@
 import { api, type StatsDetail } from '#lib/api.js';
+import type { BoardImage } from '#lib/moodboard.js';
 import { pagedList } from '#lib/paged.svelte.js';
 import { settings } from '#lib/settings.svelte.js';
 import type { PageLoad } from './$types';
 
 let detail: { nsfw: boolean; promise: Promise<StatsDetail | null> } | undefined;
+let wall: { nsfw: boolean; promise: Promise<BoardImage[]> } | undefined;
 
 export const load: PageLoad = async ({ fetch, url }) => {
 	const q = url.searchParams.get('q');
@@ -19,5 +21,9 @@ export const load: PageLoad = async ({ fetch, url }) => {
 	if (!detail || detail.nsfw !== settings.nsfw) {
 		detail = { nsfw: settings.nsfw, promise: api.statsDetail(fetch).catch(() => null) };
 	}
-	return { posts, flairs, stats, detail: detail.promise, q, flair, sort };
+	// The hero's wall of images, the same way: a fresh sample per visit, not per click.
+	if (!wall || wall.nsfw !== settings.nsfw) {
+		wall = { nsfw: settings.nsfw, promise: api.moodboard(fetch, 60).catch(() => []) };
+	}
+	return { posts, flairs, stats, detail: detail.promise, wall: wall.promise, q, flair, sort };
 };

@@ -3,6 +3,7 @@
 	import { page } from "$app/state";
 	import { innerWidth } from "svelte/reactivity/window";
 	import { cardRatio, type PostSummary } from "#lib/api.js";
+	import HeroWall from "#lib/components/HeroWall.svelte";
 	import PostCard from "#lib/components/PostCard.svelte";
 	import InfiniteScroll from "#lib/components/InfiniteScroll.svelte";
 	import StatsTicker from "#lib/components/StatsTicker.svelte";
@@ -64,13 +65,23 @@
 	{/await}
 </div>
 
-<section class="hero container">
-	<h1>Books that <em>feel</em> like this.</h1>
-	<p class="muted">
-		{data.stats.posts.toLocaleString()} moodboards from r/BooksThatFeelLikeThis
-		and the
-		{data.stats.books.toLocaleString()} books readers matched to them.
-	</p>
+<section class="hero">
+	<div class="copy">
+		<h1>Books that <em>feel</em> like this.</h1>
+		<p>
+			{data.stats.posts.toLocaleString()} moodboards from r/BooksThatFeelLikeThis
+			and the
+			{data.stats.books.toLocaleString()} books readers matched to them.
+		</p>
+		<a class="explore" href="/moodboard">Explore the moodboard →</a>
+	</div>
+	<div class="wall">
+		{#await data.wall then images}
+			<HeroWall {images} />
+		{/await}
+		<div class="frost"></div>
+		<div class="shade"></div>
+	</div>
 </section>
 
 <section class="controls container">
@@ -152,24 +163,144 @@
 </section>
 
 <style>
+	/* Wide screens: the title on a brown band that fades out to the right, over a wall of
+	   moodboard images. Phones: the title, then the wall below it. */
 	.hero {
-		padding-top: 44px;
-		padding-bottom: 18px;
+		--hero: var(--accent);
+		--hero-ink: var(--paper);
+		--hero-em: var(--accent-soft);
+		--soft: 48px;
+		position: relative;
+		height: clamp(500px, calc(100svh - 170px), 880px);
+		overflow: hidden;
+		isolation: isolate;
+		background: var(--paper-2);
+		/* Edge to edge, the bottom fading softly into the page. */
+		mask-image: linear-gradient(to bottom, #000 calc(100% - var(--soft)), transparent);
+	}
+	@media (prefers-color-scheme: dark) {
+		.hero {
+			--hero: var(--accent-soft);
+			--hero-ink: var(--ink);
+			--hero-em: var(--accent);
+		}
+	}
+	.wall {
+		position: absolute;
+		inset: 0;
+		z-index: -1;
+	}
+	.shade {
+		position: absolute;
+		inset: 0;
+		pointer-events: none;
+		/* Translucent even behind the title, so the wall drifts by underneath it. */
+		background: linear-gradient(
+			90deg,
+			color-mix(in srgb, var(--hero) 84%, transparent) 0%,
+			color-mix(in srgb, var(--hero) 78%, transparent) 30%,
+			color-mix(in srgb, var(--hero) 60%, transparent) 44%,
+			color-mix(in srgb, var(--hero) 28%, transparent) 58%,
+			transparent 72%
+		);
+	}
+	/* Blurs the images behind the title, easing off to sharp towards the open side. */
+	.frost {
+		position: absolute;
+		inset: 0;
+		pointer-events: none;
+		/* Prefixed first: the minifier keeps only the last of the two. */
+		-webkit-backdrop-filter: blur(7px);
+		backdrop-filter: blur(7px);
+		mask-image: linear-gradient(90deg, #000 34%, transparent 62%);
+	}
+	/* Covers the solid part of the band, so a click there doesn't land on a hidden image. */
+	.copy {
+		position: absolute;
+		inset: 0 auto 0 0;
+		width: 44%;
+		display: flex;
+		flex-direction: column;
+		justify-content: center;
+		align-items: flex-start;
+		gap: 18px;
+		padding: 40px 24px 40px clamp(28px, 5vw, 88px);
+		color: var(--hero-ink);
 	}
 	h1 {
-		font-size: clamp(34px, 5vw, 56px);
+		font-size: clamp(46px, 5.6vw, 100px);
+		line-height: 0.98;
+		letter-spacing: -0.025em;
+		text-wrap: balance;
 	}
 	h1 em {
-		color: var(--accent);
+		color: var(--hero-em);
 	}
-	.hero p {
-		margin: 10px 0 0;
-		font-size: 16px;
+	.copy p {
+		margin: 0;
+		max-width: 30em;
+		font-size: 17px;
+		opacity: 0.85;
+	}
+	.explore {
+		margin-top: 6px;
+		padding: 10px 18px;
+		border-radius: 999px;
+		border: 1px solid color-mix(in srgb, var(--hero-ink) 35%, transparent);
+		background: color-mix(in srgb, var(--hero-ink) 10%, transparent);
+		color: var(--hero-ink);
+		font-weight: 500;
+		text-decoration: none;
+		transition: background 0.2s, border-color 0.2s;
+	}
+	.explore:hover {
+		background: color-mix(in srgb, var(--hero-ink) 18%, transparent);
+		border-color: var(--hero-ink);
+	}
+	/* Phones: the wall runs behind the title as well and carries on below it; the brown fades
+	   out downwards instead of sideways. */
+	@media (max-width: 760px) {
+		.hero {
+			--soft: 32px;
+			display: grid;
+			grid-template-rows: auto 340px;
+			height: auto;
+		}
+		.copy {
+			grid-area: 1 / 1;
+			position: relative;
+			inset: auto;
+			width: auto;
+			gap: 14px;
+			padding: 36px 24px 24px;
+		}
+		h1 {
+			font-size: clamp(40px, 12vw, 56px);
+		}
+		.copy p {
+			font-size: 15px;
+		}
+		.wall {
+			position: relative;
+			/* Both rows: behind the title and below it. */
+			grid-area: 1 / 1 / 3 / 2;
+		}
+		.frost {
+			mask-image: linear-gradient(180deg, #000 42%, transparent 64%);
+		}
+		.shade {
+			background: linear-gradient(
+				180deg,
+				color-mix(in srgb, var(--hero) 84%, transparent) 0%,
+				color-mix(in srgb, var(--hero) 76%, transparent) 40%,
+				color-mix(in srgb, var(--hero) 40%, transparent) 56%,
+				transparent 72%
+			);
+		}
 	}
 	.ticker-slot {
 		min-height: 48px;
-		margin: 8px 0 6px;
-		margin-top: 0;
+		margin: 0 0 6px;
 	}
 	.controls {
 		display: flex;
@@ -206,9 +337,6 @@
 			flex: none;
 			padding: 6px 12px;
 			font-size: 14px;
-		}
-		.hero {
-			padding-top: 28px;
 		}
 	}
 	.flairs {
