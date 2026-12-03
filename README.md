@@ -123,6 +123,10 @@ Two GitHub Actions workflows, sharing `.github/scripts/sftp.sh`:
   job holding the same `deploy` lock briefly takes the site offline to swap in the database.
   If that last step fails, run **Ingest** again with `continue_run` set to the failed run's ID. It
   continues from that run's database instead of redoing the work.
+  Each run's summary page (`.github/scripts/ingest-summary.sh`) describes the run: what started it,
+  its settings, the extractor, and whether it finished or hit the time limit. It also shows what was
+  ingested: before/after counts, the new posts, the books recommended most, model tokens and cost,
+  and once the publish job is done, the live site's totals.
 
 ### Running the ingest from your own machine
 

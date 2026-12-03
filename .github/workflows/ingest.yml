@@ -127,6 +127,7 @@ jobs:
           if [ "$code" -eq 3 ]; then
             echo "skipped=true" >> "$GITHUB_OUTPUT"
             echo "::notice::Another ingest run holds the lock on the live site; skipping this one."
+            echo "## ⏭️ Ingest skipped: another run holds the lock on the live site" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           exit "$code"
@@ -157,37 +158,29 @@ jobs:
           MIN_COMMENTS: ${{ inputs.min_comments || '25' }}
           TIME_LIMIT: ${{ inputs.time_limit || '150' }}
         run: |
-          # The summary counts language-model calls from here on as this run's (CreatedAt is unix ms).
-          echo "INGEST_STARTED_MS=$(date +%s%3N)" >> "$GITHUB_ENV"
+          set -o pipefail
+          # Counts before the run, so the summary can show what this run added.
+          bash .github/scripts/ingest-summary.sh snapshot app-data/vibeshelf.db >> "$GITHUB_ENV"
           args=(run --data app-data --min-comments "$MIN_COMMENTS" --time-limit "$TIME_LIMIT" --concurrency 4 --extractor "$EXTRACTOR")
           [ -n "$MODEL" ] && args+=(--model "$MODEL")
           [ -n "$AFTER" ] && args+=(--after "$AFTER")
           [ -n "$MAX_POSTS" ] && args+=(--max-posts "$MAX_POSTS")
-          dotnet run --no-build -c Release --project backend/src/VibeShelf.Ingest -- "${args[@]}"
+          # The log tells the summary which extractor ran and whether the time limit stopped it.
+          dotnet run --no-build -c Release --project backend/src/VibeShelf.Ingest -- "${args[@]}" | tee "$RUNNER_TEMP/pipeline.log"
 
+      # What ran (trigger, settings, time) and what it added: before/after counts, new posts, the
+      # books recommended most, and language-model tokens and cost. A broken summary doesn't stop the upload.
       - name: Summarize
         if: steps.start.outputs.skipped != 'true'
-        run: |
-          {
-            echo "### Ingest result"
-            echo '```'
-            sqlite3 app-data/vibeshelf.db "
-              select 'posts', count(*) from Posts union all
-              select 'posts with books', count(distinct PostId) from Recommendations union all
-              select 'posts waiting for extraction', count(*) from Posts where ExtractedAt is null union all
-              select 'extracted with ' || coalesce(ExtractedWith, '-'), count(*) from Posts where ExtractedAt is not null group by ExtractedWith union all
-              select 'books', count(distinct BookId) from Recommendations union all
-              select 'recommendations', count(*) from Recommendations;"
-            # Token use and estimated cost of book extraction (gpt-6-luna list price; see LlmPricing).
-            sqlite3 app-data/vibeshelf.db "
-              select 'model calls this run', count(*) from LlmUsage where CreatedAt >= ${INGEST_STARTED_MS:-0} union all
-              select 'tokens this run (input / cached / output)', coalesce(sum(InputTokens), 0) || ' / ' || coalesce(sum(CachedInputTokens), 0) || ' / ' || coalesce(sum(OutputTokens), 0) from LlmUsage where CreatedAt >= ${INGEST_STARTED_MS:-0} union all
-              select 'est. cost this run', printf('\$%.4f', coalesce(sum(CostUsd), 0)) from LlmUsage where CreatedAt >= ${INGEST_STARTED_MS:-0} union all
-              select 'est. cost all time', printf('\$%.2f', coalesce(sum(CostUsd), 0)) from LlmUsage;" || true
-            echo "new images: $(find app-data/images -type f 2>/dev/null | wc -l)"
-            echo "new covers: $(find app-data/covers -type f 2>/dev/null | wc -l)"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+        continue-on-error: true
+        env:
+          CONTINUE_RUN: ${{ inputs.continue_run }}
+          EXTRACTOR: ${{ inputs.extractor || 'auto' }}
+          AFTER: ${{ inputs.after }}
+          MAX_POSTS: ${{ inputs.max_posts }}
+          MIN_COMMENTS: ${{ inputs.min_comments || '25' }}
+          TIME_LIMIT: ${{ inputs.time_limit || '150' }}
+        run: bash .github/scripts/ingest-summary.sh report app-data/vibeshelf.db "$RUNNER_TEMP/pipeline.log" >> "$GITHUB_STEP_SUMMARY"
 
       # New files only, while the site stays up: the live database doesn't reference them yet.
       # Uploading here instead of in the publish job keeps the hand-over artifact small, and keeps
@@ -263,3 +256,15 @@ jobs:
           done
           echo "::error::Expected ${SITE_URL%/}/api/stats to report posts after the upload"
           exit 1
+
+      - name: Summarize
+        run: |
+          {
+            echo "## ✅ Published to the live site"
+            echo
+            if [ -n "$SITE_URL" ] && stats=$(curl -s --fail "${SITE_URL%/}/api/stats"); then
+              echo "[${SITE_URL%/}](${SITE_URL%/}) now serves $(echo "$stats" | jq -r '"\(.posts) posts, \(.images) images, \(.comments) comments, \(.books) books and \(.recommendations) recommendations"')."
+            else
+              echo "The database is live. Set the MONSTERASP_URL variable to see the site's counts here."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
