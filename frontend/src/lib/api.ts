@@ -221,8 +221,10 @@ export const api = {
 		get<PagedResult<PostSummary>>(f, '/posts', params),
 	post: (f: Fetch, id: string) => get<PostDetail>(f, `/posts/${encodeURIComponent(id)}`),
 	randomPost: (f: Fetch) => get<{ id: string }>(f, '/posts/random'),
-	books: (f: Fetch, params: { q?: string | null; sort?: string | null; page?: number }) =>
+	books: (f: Fetch, params: { q?: string | null; sort?: string | null; letter?: string | null; page?: number }) =>
 		get<PagedResult<BookSummary>>(f, '/books', params),
+	/** Books per letter of the A–Z index: A…Z, then "#" for titles that don't start with a letter. */
+	bookLetters: (f: Fetch, params: { q?: string | null }) => get<Count[]>(f, '/books/letters', params),
 	book: (f: Fetch, id: number) => get<BookDetail>(f, `/books/${id}`),
 	search: (f: Fetch, q: string, vibes?: number) => get<SearchResult>(f, '/search', { q, vibes }),
 	moods: (f: Fetch) => get<Mood[]>(f, '/search/moods'),

@@ -1,13 +1,42 @@
 <script lang="ts">
 	import { goto } from "$app/navigation";
 	import { page } from "$app/state";
+	import { innerWidth } from "svelte/reactivity/window";
+	import { cardRatio, type PostSummary } from "#lib/api.js";
 	import PostCard from "#lib/components/PostCard.svelte";
-	import Pager from "#lib/components/Pager.svelte";
+	import InfiniteScroll from "#lib/components/InfiniteScroll.svelte";
 	import StatsTicker from "#lib/components/StatsTicker.svelte";
 	import type { PageProps } from "./$types";
 
 	let { data }: PageProps = $props();
 	let search = $derived(data.q ?? "");
+	const posts = $derived(data.posts);
+
+	// Masonry in script rather than CSS columns: CSS columns would reshuffle every card each time
+	// a page is appended. Up to 4 columns of at least 260px; the width starts as an estimate from
+	// the window, so the grid has its height right away (Back restores the scroll position into it).
+	const GAP = 18;
+	let width = $state(Math.min(innerWidth.current ?? 1320, 1320) - 40);
+	const columnCount = $derived(Math.max(1, Math.min(4, Math.floor((width + GAP) / (260 + GAP)))));
+
+	/** Roughly how tall a card is at this column width: the image plus title, meta and covers. */
+	function cardHeight(post: PostSummary, columnWidth: number) {
+		const titleLines = Math.ceil(post.title.length / ((columnWidth - 28) / 8.5));
+		return columnWidth * cardRatio(post.cover) + 26 + titleLines * 20 + 30 + (post.topBooks.length ? 72 : 0) + GAP;
+	}
+
+	// Each card goes to the shortest column, so cards read roughly left to right, row by row, and
+	// cards already placed stay put when more arrive.
+	const columns = $derived.by(() => {
+		const columnWidth = (width - GAP * (columnCount - 1)) / columnCount;
+		const cols = Array.from({ length: columnCount }, () => ({ height: 0, posts: [] as PostSummary[] }));
+		for (const post of posts.items) {
+			const shortest = cols.reduce((a, b) => (b.height < a.height - 1 ? b : a));
+			shortest.posts.push(post);
+			shortest.height += cardHeight(post, columnWidth);
+		}
+		return cols.map((c) => c.posts);
+	});
 
 	const sorts = [
 		{ value: "new", label: "Newest" },
@@ -96,17 +125,21 @@
 </section>
 
 <section class="container">
-	{#if data.posts.items.length}
-		<div class="grid">
-			{#each data.posts.items as post (post.id)}
-				<PostCard {post} />
+	{#if posts.items.length}
+		<div class="grid" bind:clientWidth={width} style:--columns={columnCount}>
+			{#each columns as column, i (i)}
+				<div class="column">
+					{#each column as post (post.id)}
+						<PostCard {post} />
+					{/each}
+				</div>
 			{/each}
 		</div>
-		<Pager
-			page={data.posts.page}
-			pageSize={data.posts.pageSize}
-			total={data.posts.total}
-		/>
+		<InfiniteScroll list={posts}>
+			{#snippet end()}
+				<span class="muted">That's all {posts.total.toLocaleString()} vibes.</span>
+			{/snippet}
+		</InfiniteScroll>
 	{:else}
 		<div class="empty">
 			{#if data.stats.posts === 0}
@@ -206,7 +239,9 @@
 		font-weight: 600;
 	}
 	.grid {
-		columns: 4 260px;
-		column-gap: 18px;
+		display: grid;
+		grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+		gap: 18px;
+		align-items: start;
 	}
 </style>

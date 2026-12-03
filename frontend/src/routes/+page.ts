@@ -1,4 +1,5 @@
 import { api, type StatsDetail } from '#lib/api.js';
+import { pagedList } from '#lib/paged.svelte.js';
 import { settings } from '#lib/settings.svelte.js';
 import type { PageLoad } from './$types';
 
@@ -8,9 +9,8 @@ export const load: PageLoad = async ({ fetch, url }) => {
 	const q = url.searchParams.get('q');
 	const flair = url.searchParams.get('flair');
 	const sort = url.searchParams.get('sort') ?? 'new';
-	const page = Number(url.searchParams.get('page') ?? 1);
 	const [posts, flairs, stats] = await Promise.all([
-		api.posts(fetch, { q, flair, sort, page }),
+		pagedList(`posts?${q}|${flair}|${sort}|${settings.nsfw}`, fetch, (f, page) => api.posts(f, { q, flair, sort, page })),
 		api.flairs(fetch),
 		api.stats(fetch)
 	]);
