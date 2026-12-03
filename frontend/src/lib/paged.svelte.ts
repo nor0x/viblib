@@ -48,12 +48,23 @@ export class PagedList<T extends { id: string | number }> {
 // browser can put the scroll position back where it was.
 const lists = new Map<string, PagedList<never>>();
 const KEEP = 6;
+// First pages on their way. Hovering a link preloads the page and clicking it can load it again
+// before the first answer is back: both get the one request.
+const pending = new Map<string, Promise<PagedList<never>>>();
 
 /** The list for `key` (the page's URL and settings) as it was left, or its first page. */
 export async function pagedList<T extends { id: string | number }>(key: string, fetch: Fetch, fetchPage: FetchPage<T>) {
 	let list = lists.get(key) as PagedList<T> | undefined;
 	if (list) lists.delete(key); // re-inserted below as the most recent
-	else list = new PagedList(await fetchPage(fetch, 1), fetchPage);
+	else {
+		let first = pending.get(key) as Promise<PagedList<T>> | undefined;
+		if (!first) {
+			first = fetchPage(fetch, 1).then((page) => new PagedList(page, fetchPage));
+			pending.set(key, first as unknown as Promise<PagedList<never>>);
+			void first.finally(() => pending.delete(key)).catch(() => {});
+		}
+		list = await first;
+	}
 	lists.set(key, list as unknown as PagedList<never>);
 	if (lists.size > KEEP) lists.delete(lists.keys().next().value!);
 	return list;
