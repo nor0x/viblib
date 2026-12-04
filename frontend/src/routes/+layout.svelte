@@ -24,6 +24,7 @@
 	const isBooks = $derived(page.url.pathname.startsWith('/books'));
 	const isSearch = $derived(page.url.pathname.startsWith('/search'));
 	const isBoard = $derived(page.url.pathname.startsWith('/moodboard'));
+	const isAbout = $derived(page.url.pathname.startsWith('/stats'));
 	const dark = $derived(settings.theme === 'dark');
 </script>
 
@@ -44,10 +45,42 @@
 			<span class="name">Vibe Shelf</span>
 		</a>
 		<nav>
-			<a href="/" class:active={!isBooks && !isSearch && !isBoard}>
-				Vibes
+			<a
+				href="/"
+				class:active={!isBooks && !isSearch && !isBoard && !isAbout}
+				aria-label="Vibes"
+			>
+				<!-- Sparkles: the mood a post sets. -->
+				<svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">
+					<path
+						d="M10 3.5 11.6 8.4 16.5 10 11.6 11.6 10 16.5 8.4 11.6 3.5 10 8.4 8.4Z"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linejoin="round"
+					/>
+					<path
+						d="M18 14.5v6M15 17.5h6"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+					/>
+				</svg>
+				<span class="label">Vibes</span>
 			</a>
-			<a href="/books" class:active={isBooks}>Books</a>
+			<a href="/books" class:active={isBooks} aria-label="Books">
+				<!-- An open book. -->
+				<svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">
+					<path
+						d="M12 6.5C10.5 5 8 4.5 3 4.5v14c5 0 7.5.5 9 2 1.5-1.5 4-2 9-2v-14c-5 0-7.5.5-9 2Zm0 0v14"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linejoin="round"
+					/>
+				</svg>
+				<span class="label">Books</span>
+			</a>
 			<a
 				href="/moodboard"
 				class="board-link"
@@ -137,6 +170,19 @@
 					</svg>
 				{/if}
 			</button>
+			<a
+				class="action about"
+				class:active={isAbout}
+				href="/stats"
+				aria-label="Stats and about"
+				title="Stats & about"
+			>
+				<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+					<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2" />
+					<path d="M12 11v5.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+					<circle cx="12" cy="7.5" r="1.25" fill="currentColor" />
+				</svg>
+			</a>
 		</div>
 	</div>
 </header>
@@ -150,7 +196,7 @@
 <footer class="container muted">
 	Images and recommendations collected from
 	<a href="https://www.reddit.com/r/BooksThatFeelLikeThis/" target="_blank" rel="noreferrer">r/BooksThatFeelLikeThis</a>
-	via the Arctic Shift archive · book data and covers from
+	via the <a href="https://github.com/ArthurHeitmann/arctic_shift" target="_blank" rel="noreferrer">Arctic Shift</a> archive · book data and covers from
 	<a href="https://openlibrary.org" target="_blank" rel="noreferrer">Open Library</a>
 	<br />
 	<a href="/stats">Stats &amp; about</a> · made by <a href="https://johnnys.page" target="_blank" rel="noreferrer">Johnny</a>
@@ -233,7 +279,8 @@
 		border-color: var(--accent);
 	}
 	/* Icon only at every width. */
-	.theme {
+	.theme,
+	.about {
 		width: 40px;
 		padding: 0;
 	}
@@ -259,11 +306,11 @@
 	}
 	/*
 	 * Labels drop out in stages as the bar gets narrower (widths measured, not guessed):
-	 * everything fits from 900px; below that Search and Surprise become icons; below 640px the
-	 * logo text and the Moodboard label go too; below 400px the logo mark makes room as well and
-	 * the buttons close up.
+	 * everything fits from 920px; below that Search and Surprise become icons; below 760px the
+	 * logo text and the Moodboard label go too; below 520px Vibes and Books become icons as well;
+	 * below 420px the logo mark makes room and the buttons close up.
 	 */
-	@media (max-width: 899px) {
+	@media (max-width: 919px) {
 		.action .label {
 			display: none;
 		}
@@ -272,7 +319,7 @@
 			padding: 0;
 		}
 	}
-	@media (max-width: 639px) {
+	@media (max-width: 759px) {
 		.bar {
 			gap: 10px;
 		}
@@ -288,16 +335,22 @@
 			padding: 0;
 		}
 	}
-	@media (max-width: 399px) {
+	@media (max-width: 519px) {
+		nav .label {
+			display: none;
+		}
+		nav a {
+			width: 40px;
+			padding: 0;
+		}
+	}
+	@media (max-width: 419px) {
 		/* "Vibes" goes home too. */
 		.brand {
 			display: none;
 		}
 		nav {
 			gap: 2px;
-		}
-		nav a {
-			padding: 0 8px;
 		}
 		.actions {
 			gap: 4px;
