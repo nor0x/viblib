@@ -15,20 +15,19 @@
 	color-scheme: light;
 }
 
-@media (prefers-color-scheme: dark) {
-	:root {
-		--paper: #17140f;
-		--paper-2: #201c16;
-		--card: #221d17;
-		--ink: #efe6da;
-		--ink-2: #b9ab9b;
-		--ink-3: #85786a;
-		--line: #3a3229;
-		--accent: #e0a37c;
-		--accent-soft: #3a2a20;
-		--shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 10px 30px -12px rgb(0 0 0 / 0.6);
-		color-scheme: dark;
-	}
+/* Set by app.html before first paint: the viewer's choice, or else the system setting. */
+:root[data-theme='dark'] {
+	--paper: #17140f;
+	--paper-2: #201c16;
+	--card: #221d17;
+	--ink: #efe6da;
+	--ink-2: #b9ab9b;
+	--ink-3: #85786a;
+	--line: #3a3229;
+	--accent: #e0a37c;
+	--accent-soft: #3a2a20;
+	--shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 10px 30px -12px rgb(0 0 0 / 0.6);
+	color-scheme: dark;
 }
 
 * {

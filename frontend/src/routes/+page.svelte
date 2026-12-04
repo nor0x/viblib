@@ -4,6 +4,7 @@
 	import { innerWidth } from "svelte/reactivity/window";
 	import { cardRatio, type PostSummary } from "#lib/api.js";
 	import HeroWall from "#lib/components/HeroWall.svelte";
+	import MoodboardIcon from "#lib/components/MoodboardIcon.svelte";
 	import PostCard from "#lib/components/PostCard.svelte";
 	import InfiniteScroll from "#lib/components/InfiniteScroll.svelte";
 	import StatsTicker from "#lib/components/StatsTicker.svelte";
@@ -73,7 +74,7 @@
 			and the
 			{data.stats.books.toLocaleString()} books readers matched to them.
 		</p>
-		<a class="explore" href="/moodboard">Explore the moodboard →</a>
+		<a class="explore" href="/moodboard"><MoodboardIcon /> Full Moodboard</a>
 	</div>
 	<div class="wall">
 		{#await data.wall then images}
@@ -166,7 +167,7 @@
 	/* Wide screens: the title on a brown band that fades out to the right, over a wall of
 	   moodboard images. Phones: the title, then the wall below it. */
 	.hero {
-		--hero: var(--accent);
+		--hero: #482e22;
 		--hero-ink: var(--paper);
 		--hero-em: var(--accent-soft);
 		--soft: 48px;
@@ -178,12 +179,10 @@
 		/* Edge to edge, the bottom fading softly into the page. */
 		mask-image: linear-gradient(to bottom, #000 calc(100% - var(--soft)), transparent);
 	}
-	@media (prefers-color-scheme: dark) {
-		.hero {
-			--hero: var(--accent-soft);
-			--hero-ink: var(--ink);
-			--hero-em: var(--accent);
-		}
+	:global([data-theme="dark"]) .hero {
+		--hero: var(--accent-soft);
+		--hero-ink: var(--ink);
+		--hero-em: var(--accent);
 	}
 	.wall {
 		position: absolute;
@@ -243,6 +242,9 @@
 		opacity: 0.85;
 	}
 	.explore {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
 		margin-top: 6px;
 		padding: 10px 18px;
 		border-radius: 999px;

@@ -4,6 +4,18 @@
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<meta name="text-scale" content="scale" />
+		<!-- Before first paint, so a dark page never flashes light. Kept in sync by settings.svelte.ts. -->
+		<script>
+			{
+				let theme;
+				try {
+					theme = localStorage.getItem('vibeshelf:theme');
+				} catch {}
+				if (theme !== 'light' && theme !== 'dark')
+					theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+				document.documentElement.dataset.theme = theme;
+			}
+		</script>
 		%sveltekit.head%
 	</head>
 	<body data-sveltekit-preload-data="hover">

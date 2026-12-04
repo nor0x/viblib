@@ -4,6 +4,8 @@
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { api } from '#lib/api.js';
+	import { settings } from '#lib/settings.svelte.js';
+	import MoodboardIcon from '#lib/components/MoodboardIcon.svelte';
 	import type { LayoutProps } from './$types';
 
 	let { children }: LayoutProps = $props();
@@ -22,6 +24,7 @@
 	const isBooks = $derived(page.url.pathname.startsWith('/books'));
 	const isSearch = $derived(page.url.pathname.startsWith('/search'));
 	const isBoard = $derived(page.url.pathname.startsWith('/moodboard'));
+	const dark = $derived(settings.theme === 'dark');
 </script>
 
 <svelte:head>
@@ -51,53 +54,7 @@
 				class:active={isBoard}
 				aria-label="Moodboard"
 			>
-				<svg
-					viewBox="0 0 24 24"
-					width="17"
-					height="17"
-					aria-hidden="true"
-				>
-					<rect
-						x="3"
-						y="3"
-						width="8"
-						height="10"
-						rx="2"
-						fill="none"
-						stroke="currentColor"
-						stroke-width="2"
-					/>
-					<rect
-						x="13"
-						y="3"
-						width="8"
-						height="6"
-						rx="2"
-						fill="none"
-						stroke="currentColor"
-						stroke-width="2"
-					/>
-					<rect
-						x="3"
-						y="15"
-						width="8"
-						height="6"
-						rx="2"
-						fill="none"
-						stroke="currentColor"
-						stroke-width="2"
-					/>
-					<rect
-						x="13"
-						y="11"
-						width="8"
-						height="10"
-						rx="2"
-						fill="none"
-						stroke="currentColor"
-						stroke-width="2"
-					/>
-				</svg>
+				<MoodboardIcon />
 				<span class="label">Moodboard</span>
 			</a>
 		</nav>
@@ -150,6 +107,35 @@
 						></path>
 					</svg>
 				</span><span class="label">Surprise me</span>
+			</button>
+			<button
+				class="action theme"
+				onclick={() => settings.setTheme(dark ? 'light' : 'dark')}
+				aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'}
+				title={dark ? 'Light mode' : 'Dark mode'}
+			>
+				<!-- Shows where a click takes you: the sun in the dark, the moon in the light. -->
+				{#if dark}
+					<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+						<circle cx="12" cy="12" r="4.5" fill="none" stroke="currentColor" stroke-width="2" />
+						<path
+							d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"
+							stroke="currentColor"
+							stroke-width="2"
+							stroke-linecap="round"
+						/>
+					</svg>
+				{:else}
+					<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+						<path
+							d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="2"
+							stroke-linejoin="round"
+						/>
+					</svg>
+				{/if}
 			</button>
 		</div>
 	</div>
@@ -246,6 +232,11 @@
 	.action.active {
 		border-color: var(--accent);
 	}
+	/* Icon only at every width. */
+	.theme {
+		width: 40px;
+		padding: 0;
+	}
 	.action:disabled {
 		cursor: progress;
 	}
@@ -269,7 +260,8 @@
 	/*
 	 * Labels drop out in stages as the bar gets narrower (widths measured, not guessed):
 	 * everything fits from 900px; below that Search and Surprise become icons; below 640px the
-	 * logo text and the Moodboard label go too; below 360px the logo mark makes room as well.
+	 * logo text and the Moodboard label go too; below 400px the logo mark makes room as well and
+	 * the buttons close up.
 	 */
 	@media (max-width: 899px) {
 		.action .label {
@@ -296,13 +288,19 @@
 			padding: 0;
 		}
 	}
-	@media (max-width: 359px) {
+	@media (max-width: 399px) {
 		/* "Vibes" goes home too. */
 		.brand {
 			display: none;
 		}
+		nav {
+			gap: 2px;
+		}
 		nav a {
-			padding: 0 10px;
+			padding: 0 8px;
+		}
+		.actions {
+			gap: 4px;
 		}
 	}
 </style>

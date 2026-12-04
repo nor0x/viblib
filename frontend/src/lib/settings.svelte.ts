@@ -2,21 +2,43 @@ import { invalidateAll } from '$app/navigation';
 
 const NSFW_KEY = 'vibeshelf:nsfw';
 const CONFIRMED_KEY = 'vibeshelf:nsfw-confirmed';
+const THEME_KEY = 'vibeshelf:theme';
 
-function read(key: string) {
+export type Theme = 'light' | 'dark';
+
+function load(key: string) {
 	try {
-		return typeof localStorage !== 'undefined' && localStorage.getItem(key) === '1';
+		return typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
 	} catch {
-		return false; // storage blocked (private mode, strict settings): just don't remember
+		return null; // storage blocked (private mode, strict settings): just don't remember
 	}
 }
 
-function write(key: string, value: boolean) {
+function save(key: string, value: string) {
 	try {
-		localStorage.setItem(key, value ? '1' : '0');
+		localStorage.setItem(key, value);
 	} catch {
-		// see read()
+		// see load()
 	}
+}
+
+function read(key: string) {
+	return load(key) === '1';
+}
+
+function write(key: string, value: boolean) {
+	save(key, value ? '1' : '0');
+}
+
+/** app.html sets this before first paint, from the saved choice or the system setting. */
+function shownTheme(): Theme {
+	return typeof document !== 'undefined' && document.documentElement.dataset.theme === 'dark'
+		? 'dark'
+		: 'light';
+}
+
+function show(theme: Theme) {
+	document.documentElement.dataset.theme = theme;
 }
 
 /** Viewer preferences, kept in this browser. */
@@ -25,6 +47,14 @@ class Settings {
 	nsfw = $state(read(NSFW_KEY));
 	/** Whether the viewer has confirmed the NSFW warning once; later toggles don't ask again. */
 	nsfwConfirmed = $state(read(CONFIRMED_KEY));
+	/** Light or dark. Follows the system setting until the viewer picks one. */
+	theme = $state<Theme>(shownTheme());
+
+	setTheme(theme: Theme) {
+		this.theme = theme;
+		save(THEME_KEY, theme);
+		show(theme);
+	}
 
 	async setNsfw(on: boolean) {
 		if (on) {
@@ -39,3 +69,12 @@ class Settings {
 }
 
 export const settings = new Settings();
+
+// Without a choice of their own, follow the system when it switches (e.g. at sunset).
+if (typeof window !== 'undefined') {
+	matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
+		if (load(THEME_KEY)) return;
+		settings.theme = e.matches ? 'dark' : 'light';
+		show(settings.theme);
+	});
+}
