@@ -10,11 +10,11 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
 
-if ($Data) { $env:VIBESHELF_DATA = (Resolve-Path $Data).Path }
-$dataDir = if ($env:VIBESHELF_DATA) { $env:VIBESHELF_DATA } else { Join-Path (Get-Location) 'data' }
+if ($Data) { $env:VIBLIB_DATA = (Resolve-Path $Data).Path }
+$dataDir = if ($env:VIBLIB_DATA) { $env:VIBLIB_DATA } else { Join-Path (Get-Location) 'data' }
 if (-not (Test-Path (Join-Path $dataDir 'vibeshelf.db'))) {
     Write-Warning "No database in $dataDir yet; the API will create an empty one. Fill it with:"
-    Write-Warning '  dotnet run --project backend/src/VibeShelf.Ingest -- run --after 2026-11-01 --max-posts 50'
+    Write-Warning '  dotnet run --project backend/src/VibLib.Ingest -- run --after 2026-11-01 --max-posts 50'
 }
 
 if (-not (Test-Path frontend/node_modules)) {
@@ -22,11 +22,11 @@ if (-not (Test-Path frontend/node_modules)) {
     if ($LASTEXITCODE -ne 0) { throw 'npm install failed' }
 }
 
-dotnet build backend/src/VibeShelf.Api -v q -nologo
+dotnet build backend/src/VibLib.Api -v q -nologo
 if ($LASTEXITCODE -ne 0) { throw 'API build failed' }
 
 $api = Start-Process dotnet -PassThru -NoNewWindow -ArgumentList @(
-    'run', '--no-build', '--project', 'backend/src/VibeShelf.Api', '--launch-profile', 'http')
+    'run', '--no-build', '--project', 'backend/src/VibLib.Api', '--launch-profile', 'http')
 try {
     Write-Host 'Waiting for the API on http://localhost:5087 ...'
     $deadline = (Get-Date).AddSeconds(60)

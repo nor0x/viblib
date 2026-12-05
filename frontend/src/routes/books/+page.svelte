@@ -79,7 +79,7 @@
 	}
 </script>
 
-<svelte:head><title>Books · Vibe Shelf</title></svelte:head>
+<svelte:head><title>Books · VibLib</title></svelte:head>
 
 <section class="hero container">
 	<h1>The shelf</h1>

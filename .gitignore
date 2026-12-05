@@ -8,7 +8,7 @@
 # .NET
 bin/
 obj/
-backend/src/VibeShelf.Api/wwwroot/
+backend/src/VibLib.Api/wwwroot/
 
 # frontend
 frontend/node_modules/

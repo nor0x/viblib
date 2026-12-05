@@ -1,5 +1,6 @@
 import { invalidateAll } from '$app/navigation';
 
+// Prefixed from before the VibLib rename; kept so saved preferences carry over.
 const NSFW_KEY = 'vibeshelf:nsfw';
 const CONFIRMED_KEY = 'vibeshelf:nsfw-confirmed';
 const THEME_KEY = 'vibeshelf:theme';

@@ -30,7 +30,7 @@
 	const titleFirst = $derived(result?.booksFirst ?? false);
 </script>
 
-<svelte:head><title>{data.q ? `${data.q} · Search` : 'Search'} · Vibe Shelf</title></svelte:head>
+<svelte:head><title>{data.q ? `${data.q} · Search` : 'Search'} · VibLib</title></svelte:head>
 
 <section class="container top">
 	<form

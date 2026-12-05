@@ -119,7 +119,7 @@
 	);
 </script>
 
-<svelte:head><title>Stats · Vibe Shelf</title></svelte:head>
+<svelte:head><title>Stats · VibLib</title></svelte:head>
 
 <section class="hero container">
 	<h1>The shelf, by the numbers</h1>
@@ -305,11 +305,11 @@
 		I've always wished there was a tidier way to dig through all of it:
 		every vibe in one place, the books sorted out, searchable by mood. An
 		easy to browse shelf of vibes and the books that feel like them - that’s
-		what Vibe Shelf is.
+		what VibLib is.
 	</p>
 	<p>
 		Big thanks to everyone on the sub who posts and recommends. All the good
-		taste here is yours. Vibe Shelf is a fan project and isn’t affiliated
+		taste here is yours. VibLib is a fan project and isn’t affiliated
 		with Reddit or the subreddit’s moderators.
 	</p>
 	<p>

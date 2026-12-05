@@ -40,7 +40,7 @@
 </script>
 
 <svelte:window onkeydown={onKey} />
-<svelte:head><title>{post.title} · Vibe Shelf</title></svelte:head>
+<svelte:head><title>{post.title} · VibLib</title></svelte:head>
 
 <div class="container layout">
 	<section class="gallery">

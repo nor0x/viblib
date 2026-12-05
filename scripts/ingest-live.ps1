@@ -19,15 +19,15 @@ if (Test-Path .env) {
     }
 }
 if (-not $env:MONSTERASP_HOST) { throw 'Set MONSTERASP_HOST, MONSTERASP_USERNAME and MONSTERASP_PASSWORD (see .env.example)' }
-if (-not $env:VIBESHELF_LOCK_OWNER) { $env:VIBESHELF_LOCK_OWNER = "local:$([Environment]::MachineName)" }
-$data = if ($env:VIBESHELF_LIVE_DATA) { $env:VIBESHELF_LIVE_DATA } else { 'data-live' }
+if (-not $env:VIBLIB_LOCK_OWNER) { $env:VIBLIB_LOCK_OWNER = "local:$([Environment]::MachineName)" }
+$data = if ($env:VIBLIB_LIVE_DATA) { $env:VIBLIB_LIVE_DATA } else { 'data-live' }
 
 function Invoke-Ingest {
-    dotnet run -c Release --no-build --project backend/src/VibeShelf.Ingest -- @args
+    dotnet run -c Release --no-build --project backend/src/VibLib.Ingest -- @args
     if ($LASTEXITCODE -ne 0) { throw "ingest $($args[0]) failed with exit code $LASTEXITCODE" }
 }
 
-dotnet build backend/src/VibeShelf.Ingest -c Release -v q -nologo
+dotnet build backend/src/VibLib.Ingest -c Release -v q -nologo
 if ($LASTEXITCODE -ne 0) { throw 'build failed' }
 
 # Exit code 3: another run holds the lock (or published in between); nothing was changed.
@@ -41,5 +41,5 @@ try {
 }
 finally {
     # Give the lock back if anything failed or was interrupted (Ctrl+C included).
-    if (-not $pushed) { dotnet run -c Release --no-build --project backend/src/VibeShelf.Ingest -- unlock --data $data }
+    if (-not $pushed) { dotnet run -c Release --no-build --project backend/src/VibLib.Ingest -- unlock --data $data }
 }

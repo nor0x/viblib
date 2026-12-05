@@ -37,7 +37,7 @@ jobs:
 
       # Fail before touching the site if the code is broken.
       - name: Test backend
-        run: dotnet test backend/tests/VibeShelf.Tests/VibeShelf.Tests.csproj
+        run: dotnet test backend/tests/VibLib.Tests/VibLib.Tests.csproj
 
       # build:api copies the static SvelteKit build into the API's wwwroot, so `dotnet publish` picks it up.
       - name: Build web app
@@ -50,7 +50,7 @@ jobs:
         # Self-contained, so it runs whether or not the host has the .NET 10 runtime installed.
         # win-x86: the MonsterASP app pool is 32-bit, and a 64-bit build fails with HTTP 500.32.
         run: |
-          dotnet publish backend/src/VibeShelf.Api/VibeShelf.Api.csproj -c Release -r win-x86 --self-contained true -o release_folder
+          dotnet publish backend/src/VibLib.Api/VibLib.Api.csproj -c Release -r win-x86 --self-contained true -o release_folder
           # Debug symbols aren't needed on the server; SkiaSharp's alone are ~100 MB of upload.
           find release_folder -name '*.pdb' -delete
 
@@ -58,7 +58,7 @@ jobs:
         run: |
           test -f release_folder/wwwroot/index.html
           test -f release_folder/web.config
-          test -f release_folder/VibeShelf.Api.exe
+          test -f release_folder/VibLib.Api.exe
           test -f release_folder/e_sqlite3.dll
           # Points the app at App_Data for the database, and at the blob container for images.
           grep -q '"DataDirectory": "App_Data"' release_folder/appsettings.Production.json
@@ -114,7 +114,7 @@ jobs:
 
       - name: Take application offline
         run: |
-          printf '%s\n' '<!doctype html><title>Vibe Shelf</title><h1>Vibe Shelf is updating, back in a minute</h1>' > app_offline.htm
+          printf '%s\n' '<!doctype html><title>VibLib</title><h1>VibLib is updating, back in a minute</h1>' > app_offline.htm
           bash .github/scripts/sftp.sh 'put app_offline.htm -o /wwwroot/app_offline.htm'
 
       - name: Wait for IIS to release deployment files
@@ -131,7 +131,7 @@ jobs:
       - name: Keep database backup
         uses: actions/upload-artifact@v7
         with:
-          name: vibeshelf-db-deploy-${{ github.run_number }}
+          name: viblib-db-deploy-${{ github.run_number }}
           path: db-backup
           retention-days: 90
           if-no-files-found: ignore

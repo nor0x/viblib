@@ -1,6 +1,6 @@
 name: Ingest
 
-# Runs the VibeShelf.Ingest pipeline against the live database and uploads the result.
+# Runs the VibLib.Ingest pipeline against the live database and uploads the result.
 # MonsterASP is shared IIS hosting without reliable background jobs, so this is where new
 # posts, comments, images and book recommendations come from.
 
@@ -56,7 +56,7 @@ env:
   # Container SAS URL (write/list) of the Azure blob container the site's images are served from.
   AZURE_BLOB_SAS_URL: ${{ secrets.AZURE_BLOB_SAS_URL }}
   # Name on the server-side ingest lock; a local run (scripts/ingest-live.*) uses local:<machine>.
-  VIBESHELF_LOCK_OWNER: github:run-${{ github.run_id }}
+  VIBLIB_LOCK_OWNER: github:run-${{ github.run_id }}
   # Site URL for the smoke test: a repository variable or, equally, a secret.
   SITE_URL: ${{ vars.MONSTERASP_URL || secrets.MONSTERASP_URL }}
   DOTNET_CLI_TELEMETRY_OPTOUT: 1
@@ -101,7 +101,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install --yes sqlite3
 
       - name: Build pipeline
-        run: dotnet build backend/src/VibeShelf.Ingest -c Release
+        run: dotnet build backend/src/VibLib.Ingest -c Release
 
       # pull: take the server-side ingest lock and download the live database (the site only reads
       # it, so it can be copied while the app runs). Images and covers stay in blob storage; the
@@ -115,10 +115,10 @@ jobs:
           CONTINUE_RUN: ${{ inputs.continue_run }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          ingest() { dotnet run --no-build -c Release --project backend/src/VibeShelf.Ingest -- "$@"; }
+          ingest() { dotnet run --no-build -c Release --project backend/src/VibLib.Ingest -- "$@"; }
           mkdir -p app-data
           if [ -n "$CONTINUE_RUN" ]; then
-            gh run download "$CONTINUE_RUN" -R "$GITHUB_REPOSITORY" -n vibeshelf-db -D app-data \
+            gh run download "$CONTINUE_RUN" -R "$GITHUB_REPOSITORY" -n viblib-db -D app-data \
               || { echo "::error::Run $CONTINUE_RUN has no database to continue from (expired, or its ingest job failed)."; exit 1; }
             set +e; ingest lock --data app-data; code=$?; set -e
           else
@@ -136,7 +136,7 @@ jobs:
         if: steps.start.outputs.skipped != 'true'
         uses: actions/upload-artifact@v7
         with:
-          name: vibeshelf-db-before-ingest-${{ github.run_number }}
+          name: viblib-db-before-ingest-${{ github.run_number }}
           path: app-data/vibeshelf.db
           retention-days: 30
           if-no-files-found: ignore
@@ -166,7 +166,7 @@ jobs:
           [ -n "$AFTER" ] && args+=(--after "$AFTER")
           [ -n "$MAX_POSTS" ] && args+=(--max-posts "$MAX_POSTS")
           # The log tells the summary which extractor ran and whether the time limit stopped it.
-          dotnet run --no-build -c Release --project backend/src/VibeShelf.Ingest -- "${args[@]}" | tee "$RUNNER_TEMP/pipeline.log"
+          dotnet run --no-build -c Release --project backend/src/VibLib.Ingest -- "${args[@]}" | tee "$RUNNER_TEMP/pipeline.log"
 
       # What ran (trigger, settings, time) and what it added: before/after counts, new posts, the
       # books recommended most, and language-model tokens and cost. A broken summary doesn't stop the upload.
@@ -187,7 +187,7 @@ jobs:
       # whatever was uploaded even if publishing fails.
       - name: Upload new images and covers to blob storage
         if: steps.start.outputs.skipped != 'true'
-        run: dotnet run --no-build -c Release --project backend/src/VibeShelf.Ingest -- push --files-only --data app-data
+        run: dotnet run --no-build -c Release --project backend/src/VibLib.Ingest -- push --files-only --data app-data
 
       # Only after the images are on the server, so a published database never points at missing
       # files. live-pull.json records which live version this run started from, for push's check.
@@ -196,7 +196,7 @@ jobs:
         if: steps.start.outputs.skipped != 'true'
         uses: actions/upload-artifact@v7
         with:
-          name: vibeshelf-db
+          name: viblib-db
           path: |
             app-data/vibeshelf.db
             app-data/live-pull.json
@@ -205,7 +205,7 @@ jobs:
       # Don't leave the site locked for 8 hours because this run broke; only our own lock is removed.
       - name: Release the ingest lock after a failure
         if: failure() && steps.start.outputs.skipped != 'true'
-        run: dotnet run --no-build -c Release --project backend/src/VibeShelf.Ingest -- unlock --data app-data
+        run: dotnet run --no-build -c Release --project backend/src/VibLib.Ingest -- unlock --data app-data
 
   publish:
     needs: ingest
@@ -227,23 +227,23 @@ jobs:
           dotnet-version: 10.0.x
 
       - name: Build pipeline
-        run: dotnet build backend/src/VibeShelf.Ingest -c Release
+        run: dotnet build backend/src/VibLib.Ingest -c Release
 
       - name: Download database
         uses: actions/download-artifact@v8
         with:
-          name: vibeshelf-db
+          name: viblib-db
           path: app-data
 
       # Uploads under a new name, takes the site offline (app_offline.htm) for the few seconds it
       # takes to swap the file, brings it back, and releases the ingest lock. Refuses (exit 3) if
       # someone else published since this run pulled, rather than overwrite their work.
       - name: Publish database
-        run: dotnet run --no-build -c Release --project backend/src/VibeShelf.Ingest -- push --database-only --data app-data
+        run: dotnet run --no-build -c Release --project backend/src/VibLib.Ingest -- push --database-only --data app-data
 
       - name: Release the ingest lock after a failure
         if: failure()
-        run: dotnet run --no-build -c Release --project backend/src/VibeShelf.Ingest -- unlock --data app-data
+        run: dotnet run --no-build -c Release --project backend/src/VibLib.Ingest -- unlock --data app-data
 
       - name: Smoke test
         if: env.SITE_URL != ''

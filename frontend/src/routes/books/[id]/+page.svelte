@@ -12,7 +12,7 @@
 	);
 </script>
 
-<svelte:head><title>{book.title} · Vibe Shelf</title></svelte:head>
+<svelte:head><title>{book.title} · VibLib</title></svelte:head>
 
 <section class="container head">
 	<div class="cover"><BookCover title={book.title} author={book.author} coverUrl={book.coverUrl} width={180} /></div>

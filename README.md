@@ -1,4 +1,4 @@
-# Vibe Shelf
+# VibLib
 
 An archive of [r/BooksThatFeelLikeThis](https://www.reddit.com/r/BooksThatFeelLikeThis/): people post
 images with a mood, and commenters suggest books that feel like it. A .NET pipeline collects the
@@ -7,10 +7,10 @@ images and book recommendations into SQLite, and a Svelte app lets you browse th
 ```
 frontend/   SvelteKit + TypeScript single-page app
 backend/
-  src/VibeShelf.Core     data model (EF Core + SQLite), sources, extraction, pipeline
-  src/VibeShelf.Ingest   CLI that runs the pipeline
-  src/VibeShelf.Api      ASP.NET Core minimal API (also serves images, covers and the built frontend)
-  tests/VibeShelf.Tests  xUnit tests for extraction and matching
+  src/VibLib.Core     data model (EF Core + SQLite), sources, extraction, pipeline
+  src/VibLib.Ingest   CLI that runs the pipeline
+  src/VibLib.Api      ASP.NET Core minimal API (also serves images, covers and the built frontend)
+  tests/VibLib.Tests  xUnit tests for extraction and matching
 data/       created on first run: vibeshelf.db, images/, covers/
 ```
 
@@ -20,10 +20,10 @@ Requirements: .NET 10 SDK, Node 22+.
 
 ```bash
 # 1. Fill the database (posts from the last 30 days by default, see --help)
-dotnet run --project backend/src/VibeShelf.Ingest -- run --after 2026-06-01 --min-comments 25 --max-posts 300
+dotnet run --project backend/src/VibLib.Ingest -- run --after 2026-06-01 --min-comments 25 --max-posts 300
 
 # 2. API on http://localhost:5087
-dotnet run --project backend/src/VibeShelf.Api
+dotnet run --project backend/src/VibLib.Api
 
 # 3. Frontend dev server on http://localhost:5173 (proxies /api, /images, /covers to the API)
 cd frontend && npm install && npm run dev
@@ -34,7 +34,7 @@ the API's `wwwroot`, and the API then serves the app with an SPA fallback.
 
 ## The pipeline
 
-`VibeShelf.Ingest <command>`. Every stage only picks up unfinished work, so you can stop it with
+`VibLib.Ingest <command>`. Every stage only picks up unfinished work, so you can stop it with
 Ctrl+C, re-run it, or schedule `run` from cron.
 
 | Stage      | What it does |
@@ -145,7 +145,7 @@ local runs and the scheduled workflow from overwriting each other:
 
 - **Lock**: `pull` takes `App_Data/ingest.lock` on the server. While anyone holds it, other runs
   skip instead of starting. A crashed run's lock expires after 8 hours, or you can clear it with
-  `dotnet run --project backend/src/VibeShelf.Ingest -- unlock --force`.
+  `dotnet run --project backend/src/VibLib.Ingest -- unlock --force`.
 - **Version check**: every `push` writes a new `App_Data/data-version`. A push refuses (exit 3) if
   the version changed since its `pull`, i.e. if someone else published in between.
 
@@ -228,6 +228,6 @@ Books in a post are ranked by votes: each mentioning comment counts once, plus i
 ## Tests
 
 ```bash
-dotnet test backend/tests/VibeShelf.Tests
+dotnet test backend/tests/VibLib.Tests
 cd frontend && npm run check
 ```

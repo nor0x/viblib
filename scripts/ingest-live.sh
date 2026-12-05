@@ -18,12 +18,12 @@ if [ -f .env ]; then
   set +a
 fi
 : "${MONSTERASP_HOST:?Set MONSTERASP_HOST, MONSTERASP_USERNAME and MONSTERASP_PASSWORD (see .env.example)}"
-export VIBESHELF_LOCK_OWNER="${VIBESHELF_LOCK_OWNER:-local:$(hostname)}"
-data="${VIBESHELF_LIVE_DATA:-data-live}"
+export VIBLIB_LOCK_OWNER="${VIBLIB_LOCK_OWNER:-local:$(hostname)}"
+data="${VIBLIB_LIVE_DATA:-data-live}"
 
-ingest() { dotnet run -c Release --no-build --project backend/src/VibeShelf.Ingest -- "$@"; }
+ingest() { dotnet run -c Release --no-build --project backend/src/VibLib.Ingest -- "$@"; }
 
-dotnet build backend/src/VibeShelf.Ingest -c Release -v q -nologo
+dotnet build backend/src/VibLib.Ingest -c Release -v q -nologo
 
 # Exit code 3: another run holds the lock (or published in between); nothing was changed.
 ingest pull --data "$data"

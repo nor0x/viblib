@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/VibLib.Api/VibLib.Api.csproj" />
+    <Project Path="src/VibLib.Core/VibLib.Core.csproj" />
+    <Project Path="src/VibLib.Ingest/VibLib.Ingest.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/VibLib.Tests/VibLib.Tests.csproj" />
+  </Folder>
+</Solution>

@@ -303,7 +303,7 @@
 	});
 </script>
 
-<svelte:head><title>Moodboard · Vibe Shelf</title></svelte:head>
+<svelte:head><title>Moodboard · VibLib</title></svelte:head>
 <svelte:window onkeydown={onKeydown} />
 
 <div class="board">

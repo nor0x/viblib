@@ -35,14 +35,14 @@
 		rel="stylesheet"
 		href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Inter:wght@400;500;600&display=swap"
 	/>
-	<title>Vibe Shelf · books that feel like this</title>
+	<title>VibLib · books that feel like this</title>
 </svelte:head>
 
 <header>
 	<div class="container bar">
 		<a href="/" class="brand">
 			<span class="mark" aria-hidden="true">❦</span>
-			<span class="name">Vibe Shelf</span>
+			<span class="name">VibLib</span>
 		</a>
 		<nav>
 			<a
