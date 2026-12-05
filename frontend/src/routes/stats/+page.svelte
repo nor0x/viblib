@@ -290,16 +290,22 @@
 			rel="noreferrer"
 		>
 			Johnny 👋
-		</a>. I enjoy reading, and one place for inspiration to find my next
-		book is the subreddit r/BooksThatFeelLikeThis, for those who don't know
-		it - it’s a community where people post images that evoke a certain mood
-		or aesthetic, and others suggest books that match that vibe. I think the
-		curation and crowd-sourced recommendations there are amazing - like a
-		hive mind of book lovers. I've always wished there was a tidier way to
-		dig through all of it: every vibe in one place, the books sorted out,
-		searchable by mood. An easy to browse shelf of vibes and the books that
-		feel like them. So I made Vibe Shelf, a fan project to collect and
-		organize all the posts and recommendations from the subreddit.
+		</a>. I enjoy reading, and a place for inspiration to find my next book
+		is the subreddit
+		<a
+			href="https://www.reddit.com/r/BooksThatFeelLikeThis"
+			target="_blank"
+			rel="noreferrer"
+		>
+			r/BooksThatFeelLikeThis
+		</a>, for those who don't know it - it’s a community where people post
+		images that evoke a certain mood or aesthetic, and others suggest books
+		that match that vibe. I think the curation and crowd-sourced
+		recommendations there are amazing - like a hive mind of book lovers.
+		I've always wished there was a tidier way to dig through all of it:
+		every vibe in one place, the books sorted out, searchable by mood. An
+		easy to browse shelf of vibes and the books that feel like them - that’s
+		what Vibe Shelf is.
 	</p>
 	<p>
 		Big thanks to everyone on the sub who posts and recommends. All the good
