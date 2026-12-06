@@ -1,6 +1,11 @@
 <script lang="ts">
 	import '../app.css';
-	import favicon from '#lib/assets/favicon.svg';
+	import logoLight from '#lib/assets/logo_light.png';
+	import logoLightHover from '#lib/assets/logo_light_hover.png';
+	import logoDark from '#lib/assets/logo_dark.png';
+	import logoDarkHover from '#lib/assets/logo_dark_hover.png';
+	import iconLight from '#lib/assets/icon_light.png';
+	import iconDark from '#lib/assets/icon_dark.png';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { api } from '#lib/api.js';
@@ -26,10 +31,24 @@
 	const isBoard = $derived(page.url.pathname.startsWith('/moodboard'));
 	const isAbout = $derived(page.url.pathname.startsWith('/stats'));
 	const dark = $derived(settings.theme === 'dark');
+
+	// Touch has no hover: light the logo up while a finger is on it, and a beat after, so the
+	// colored shelf shows before the page changes.
+	let lit = $state(false);
+	let litTimer: ReturnType<typeof setTimeout> | undefined;
+	function press(e: PointerEvent) {
+		if (e.pointerType === 'mouse') return;
+		clearTimeout(litTimer);
+		lit = true;
+	}
+	function release(e: PointerEvent) {
+		if (e.pointerType === 'mouse') return;
+		clearTimeout(litTimer);
+		litTimer = setTimeout(() => (lit = false), 700);
+	}
 </script>
 
 <svelte:head>
-	<link rel="icon" href={favicon} />
 	<link rel="preconnect" href="https://fonts.googleapis.com" />
 	<link
 		rel="stylesheet"
@@ -40,9 +59,27 @@
 
 <header>
 	<div class="container bar">
-		<a href="/" class="brand">
-			<span class="mark" aria-hidden="true">❦</span>
-			<span class="name">VibLib</span>
+		<a
+			href="/"
+			class="brand"
+			class:lit
+			aria-label="VibLib home"
+			onpointerdown={press}
+			onpointerup={release}
+			onpointercancel={release}
+		>
+			<!-- Both themes' plain and colored shelves, stacked; CSS shows the theme's pair and fades between them. -->
+			<span class="logo" aria-hidden="true">
+				<img class="light base" src={logoLight} alt="" width="343" height="120" />
+				<img class="light over" src={logoLightHover} alt="" width="343" height="120" />
+				<img class="dark base" src={logoDark} alt="" width="343" height="120" />
+				<img class="dark over" src={logoDarkHover} alt="" width="343" height="120" />
+			</span>
+			<!-- Narrow screens: just the plant. -->
+			<span class="logo-mini" aria-hidden="true">
+				<img class="light" src={iconLight} alt="" width="96" height="120" />
+				<img class="dark" src={iconDark} alt="" width="96" height="120" />
+			</span>
 		</a>
 		<nav>
 			<a
@@ -200,6 +237,10 @@
 	<a href="https://openlibrary.org" target="_blank" rel="noreferrer">Open Library</a>
 	<br />
 	<a href="/stats">Stats &amp; about</a> · made by <a href="https://johnnys.page" target="_blank" rel="noreferrer">Johnny</a>
+	<span class="footer-icon" aria-hidden="true">
+		<img class="light" src={iconLight} alt="" width="96" height="120" />
+		<img class="dark" src={iconDark} alt="" width="96" height="120" />
+	</span>
 </footer>
 {/if}
 
@@ -218,19 +259,82 @@
 		gap: 20px;
 		height: 60px;
 	}
+	/* Each theme shows only its own artwork; app.html sets data-theme before first paint. */
+	:global(:root[data-theme='dark']) .light,
+	:global(:root:not([data-theme='dark'])) .dark {
+		display: none;
+	}
 	.brand {
 		display: flex;
 		align-items: center;
-		gap: 8px;
 		flex: none;
-		font-family: var(--serif);
-		font-size: 22px;
-		font-weight: 600;
-		text-decoration: none;
-		white-space: nowrap;
+		border-radius: 8px;
 	}
-	.mark {
-		color: var(--accent);
+	.logo,
+	.logo-mini {
+		display: grid;
+		transition: transform 0.3s ease;
+	}
+	.logo img,
+	.logo-mini img {
+		grid-area: 1 / 1;
+		width: auto;
+	}
+	.logo img {
+		height: 40px;
+		transition: opacity 0.3s ease;
+	}
+	.logo .over {
+		opacity: 0;
+	}
+	.logo-mini {
+		display: none;
+		transform-origin: 50% 100%;
+	}
+	.logo-mini img {
+		height: 30px;
+	}
+	/* Hover (real pointers only, so touch doesn't stick), keyboard focus, or a tap: color the shelf. */
+	@media (hover: hover) {
+		.brand:hover .logo .base {
+			opacity: 0;
+		}
+		.brand:hover .logo .over {
+			opacity: 1;
+		}
+		.brand:hover .logo {
+			transform: translateY(-1px);
+		}
+		.brand:hover .logo-mini {
+			transform: rotate(-6deg);
+		}
+	}
+	.brand:focus-visible .logo .base,
+	.brand.lit .logo .base {
+		opacity: 0;
+	}
+	.brand:focus-visible .logo .over,
+	.brand.lit .logo .over {
+		opacity: 1;
+	}
+	.brand:focus-visible .logo,
+	.brand.lit .logo {
+		transform: translateY(-1px);
+	}
+	.brand:focus-visible .logo-mini,
+	.brand.lit .logo-mini {
+		transform: rotate(-6deg);
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.logo,
+		.logo-mini,
+		.logo img {
+			transition: none;
+		}
+		.brand .logo,
+		.brand .logo-mini {
+			transform: none !important;
+		}
 	}
 	nav {
 		display: flex;
@@ -304,11 +408,20 @@
 		text-align: center;
 		line-height: 1.9;
 	}
+	.footer-icon {
+		display: flex;
+		justify-content: center;
+		margin-top: 24px;
+	}
+	.footer-icon img {
+		height: 36px;
+		width: auto;
+	}
 	/*
 	 * Labels drop out in stages as the bar gets narrower (widths measured, not guessed):
 	 * everything fits from 920px; below that Search and Surprise become icons; below 760px the
-	 * logo text and the Moodboard label go too; below 520px Vibes and Books become icons as well;
-	 * below 420px the logo mark makes room and the buttons close up.
+	 * bookshelf logo shrinks to the plant and the Moodboard label goes; below 520px Vibes and Books
+	 * become icons as well; below 420px the plant makes room and the buttons close up.
 	 */
 	@media (max-width: 919px) {
 		.action .label {
@@ -323,9 +436,12 @@
 		.bar {
 			gap: 10px;
 		}
-		.brand .name,
+		.logo,
 		.board-link .label {
 			display: none;
+		}
+		.logo-mini {
+			display: grid;
 		}
 		nav a {
 			padding: 0 12px;
