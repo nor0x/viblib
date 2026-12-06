@@ -1,0 +1,146 @@
+<!doctype html>
+<!--
+	Source for frontend/static/og.jpg (1200×630). Regenerate from the repo root with:
+	msedge --headless=new --hide-scrollbars --force-device-scale-factor=1 --window-size=1200,630
+	  --virtual-time-budget=8000 --screenshot=og.png art/og.html
+	then: magick og.png -strip -quality 88 -sampling-factor 4:4:4 -interlace JPEG frontend/static/og.jpg
+-->
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<link
+			rel="stylesheet"
+			href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,600;1,9..144,500&family=Inter:wght@400;500;600&display=block"
+		/>
+		<style>
+			:root {
+				--paper: #f5efe6;
+				--ink: #2a2420;
+				--ink-2: #6b5f55;
+				--accent: #8a4b2d;
+				--wood: #482e22;
+				--wood-2: #5d3c2c;
+			}
+			* {
+				box-sizing: border-box;
+			}
+			html,
+			body {
+				margin: 0;
+				width: 1200px;
+				height: 630px;
+				overflow: hidden;
+			}
+			body {
+				position: relative;
+				font-family: 'Inter', system-ui, sans-serif;
+				color: var(--ink);
+				background:
+					radial-gradient(ellipse 70% 60% at 50% 35%, #fbf7f0 0%, transparent 70%),
+					var(--paper);
+			}
+			/* Paper grain. */
+			body::before {
+				content: '';
+				position: absolute;
+				inset: 0;
+				opacity: 0.35;
+				mix-blend-mode: multiply;
+				background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='300'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .55 0 0 0 0 .45 0 0 0 0 .35 0 0 0 .18 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+			}
+			.stage {
+				position: relative;
+				display: flex;
+				flex-direction: column;
+				align-items: center;
+				justify-content: center;
+				height: 100%;
+				padding-bottom: 6px;
+			}
+			/* The colored shelf, standing on a wooden plank that runs off both edges. */
+			.shelf {
+				position: relative;
+				width: 100%;
+				display: flex;
+				justify-content: center;
+			}
+			.shelf img {
+				position: relative;
+				z-index: 1;
+				width: 760px;
+				height: auto;
+				display: block;
+				filter: drop-shadow(0 10px 14px rgb(60 40 20 / 0.18));
+			}
+			.plank {
+				position: absolute;
+				left: 0;
+				right: 0;
+				bottom: -16px;
+				height: 22px;
+				background: linear-gradient(var(--wood-2), var(--wood));
+				box-shadow:
+					0 1px 0 rgb(255 255 255 / 0.12) inset,
+					0 14px 22px -10px rgb(60 40 20 / 0.45);
+			}
+			h1 {
+				margin: 54px 0 0;
+				font-family: 'Fraunces', Georgia, serif;
+				font-size: 78px;
+				font-weight: 600;
+				line-height: 1;
+				letter-spacing: -0.02em;
+			}
+			h1 em {
+				font-style: italic;
+				font-weight: 500;
+				color: var(--accent);
+				margin-right: 0.08em;
+			}
+			p {
+				margin: 20px 0 0;
+				font-size: 26px;
+				color: var(--ink-2);
+				letter-spacing: -0.005em;
+			}
+			.pills {
+				display: flex;
+				gap: 12px;
+				margin-top: 30px;
+			}
+			.pills span {
+				padding: 9px 18px;
+				border-radius: 999px;
+				border: 1px solid #e0d5c6;
+				background: #fffdf9;
+				font-size: 20px;
+				font-weight: 500;
+				color: var(--ink-2);
+				box-shadow: 0 1px 2px rgb(60 40 20 / 0.06), 0 8px 20px -12px rgb(60 40 20 / 0.3);
+			}
+			.pills b {
+				color: var(--accent);
+				font-weight: 600;
+			}
+			p strong {
+				color: var(--ink);
+				font-weight: 600;
+			}
+		</style>
+	</head>
+	<body>
+		<div class="stage">
+			<div class="shelf">
+				<div class="plank"></div>
+				<img src="logo/logo_light_hover.png" alt="" />
+			</div>
+			<h1>Books that <em>feel</em> like this.</h1>
+			<p>Moodboards from <strong>r/BooksThatFeelLikeThis</strong>, matched to the books readers recommend.</p>
+			<div class="pills">
+				<span><b>8,000+</b> moodboards</span>
+				<span><b>50,000+</b> books</span>
+				<span>Search by mood</span>
+			</div>
+		</div>
+	</body>
+</html>

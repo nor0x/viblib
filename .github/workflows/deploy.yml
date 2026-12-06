@@ -40,7 +40,11 @@ jobs:
         run: dotnet test backend/tests/VibLib.Tests/VibLib.Tests.csproj
 
       # build:api copies the static SvelteKit build into the API's wwwroot, so `dotnet publish` picks it up.
+      # SITE_URL (see frontend/src/env.ts) makes the link-preview URLs in app.html absolute;
+      # without it they stay root-relative.
       - name: Build web app
+        env:
+          SITE_URL: ${{ vars.MONSTERASP_URL || secrets.MONSTERASP_URL }}
         run: |
           npm ci --prefix frontend
           npm run check --prefix frontend

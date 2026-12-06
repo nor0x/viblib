@@ -59,6 +59,8 @@
 	}
 </script>
 
+<svelte:head><title>VibLib · books that feel like this</title></svelte:head>
+
 <!-- Holds its height while loading so the page below doesn't jump. -->
 <div class="ticker-slot">
 	{#await data.detail then detail}
