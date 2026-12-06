@@ -2,6 +2,7 @@
 	import { compactNumber, timeAgo, usd } from "#lib/api.js";
 	import BarList from "#lib/components/BarList.svelte";
 	import ColumnChart from "#lib/components/ColumnChart.svelte";
+	import ShelfLogo from "#lib/components/ShelfLogo.svelte";
 	import { page } from "$app/state";
 	import type { PageProps } from "./$types";
 
@@ -122,6 +123,7 @@
 <svelte:head><title>Stats · VibLib</title></svelte:head>
 
 <section class="hero container">
+	<div class="shelf"><ShelfLogo large /></div>
 	<h1>The shelf, by the numbers</h1>
 	<p class="muted">
 		Everything here comes from r/BooksThatFeelLikeThis, where people post a
@@ -324,6 +326,12 @@
 	.hero {
 		padding-top: 44px;
 		padding-bottom: 22px;
+	}
+	/* The bookshelf, big: up to 420px, never wider than the column. */
+	.shelf {
+		display: flex;
+		margin-bottom: 28px;
+		--shelf-w: min(100%, 420px);
 	}
 	h1 {
 		font-size: clamp(34px, 5vw, 56px);

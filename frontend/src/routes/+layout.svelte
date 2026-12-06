@@ -1,9 +1,6 @@
 <script lang="ts">
 	import '../app.css';
-	import logoLight from '#lib/assets/logo_light.png';
-	import logoLightHover from '#lib/assets/logo_light_hover.png';
-	import logoDark from '#lib/assets/logo_dark.png';
-	import logoDarkHover from '#lib/assets/logo_dark_hover.png';
+	import ShelfLogo from '#lib/components/ShelfLogo.svelte';
 	import iconLight from '#lib/assets/icon_light.png';
 	import iconDark from '#lib/assets/icon_dark.png';
 	import { page } from '$app/state';
@@ -31,21 +28,6 @@
 	const isBoard = $derived(page.url.pathname.startsWith('/moodboard'));
 	const isAbout = $derived(page.url.pathname.startsWith('/stats'));
 	const dark = $derived(settings.theme === 'dark');
-
-	// Touch has no hover: light the logo up while a finger is on it, and a beat after, so the
-	// colored shelf shows before the page changes.
-	let lit = $state(false);
-	let litTimer: ReturnType<typeof setTimeout> | undefined;
-	function press(e: PointerEvent) {
-		if (e.pointerType === 'mouse') return;
-		clearTimeout(litTimer);
-		lit = true;
-	}
-	function release(e: PointerEvent) {
-		if (e.pointerType === 'mouse') return;
-		clearTimeout(litTimer);
-		litTimer = setTimeout(() => (lit = false), 700);
-	}
 </script>
 
 <svelte:head>
@@ -59,22 +41,8 @@
 
 <header>
 	<div class="container bar">
-		<a
-			href="/"
-			class="brand"
-			class:lit
-			aria-label="VibLib home"
-			onpointerdown={press}
-			onpointerup={release}
-			onpointercancel={release}
-		>
-			<!-- Both themes' plain and colored shelves, stacked; CSS shows the theme's pair and fades between them. -->
-			<span class="logo" aria-hidden="true">
-				<img class="light base" src={logoLight} alt="" width="343" height="120" />
-				<img class="light over" src={logoLightHover} alt="" width="343" height="120" />
-				<img class="dark base" src={logoDark} alt="" width="343" height="120" />
-				<img class="dark over" src={logoDarkHover} alt="" width="343" height="120" />
-			</span>
+		<a href="/" class="brand" aria-label="VibLib home">
+			<span class="logo"><ShelfLogo /></span>
 			<!-- Narrow screens: just the plant. -->
 			<span class="logo-mini" aria-hidden="true">
 				<img class="light" src={iconLight} alt="" width="96" height="120" />
@@ -270,69 +238,32 @@
 		flex: none;
 		border-radius: 8px;
 	}
-	.logo,
-	.logo-mini {
-		display: grid;
-		transition: transform 0.3s ease;
+	/* 40px tall, like every other control in the bar. */
+	.logo {
+		display: flex;
+		--shelf-w: 114px;
 	}
-	.logo img,
-	.logo-mini img {
-		grid-area: 1 / 1;
-		width: auto;
-	}
-	.logo img {
-		height: 40px;
-		transition: opacity 0.3s ease;
-	}
-	.logo .over {
-		opacity: 0;
-	}
+	/* Narrow screens: just the plant, which sways on hover or focus. */
 	.logo-mini {
 		display: none;
 		transform-origin: 50% 100%;
+		transition: transform 0.3s ease;
 	}
 	.logo-mini img {
 		height: 30px;
+		width: auto;
 	}
-	/* Hover (real pointers only, so touch doesn't stick), keyboard focus, or a tap: color the shelf. */
 	@media (hover: hover) {
-		.brand:hover .logo .base {
-			opacity: 0;
-		}
-		.brand:hover .logo .over {
-			opacity: 1;
-		}
-		.brand:hover .logo {
-			transform: translateY(-1px);
-		}
 		.brand:hover .logo-mini {
 			transform: rotate(-6deg);
 		}
 	}
-	.brand:focus-visible .logo .base,
-	.brand.lit .logo .base {
-		opacity: 0;
-	}
-	.brand:focus-visible .logo .over,
-	.brand.lit .logo .over {
-		opacity: 1;
-	}
-	.brand:focus-visible .logo,
-	.brand.lit .logo {
-		transform: translateY(-1px);
-	}
-	.brand:focus-visible .logo-mini,
-	.brand.lit .logo-mini {
+	.brand:focus-visible .logo-mini {
 		transform: rotate(-6deg);
 	}
 	@media (prefers-reduced-motion: reduce) {
-		.logo,
-		.logo-mini,
-		.logo img {
+		.logo-mini {
 			transition: none;
-		}
-		.brand .logo,
-		.brand .logo-mini {
 			transform: none !important;
 		}
 	}
@@ -441,7 +372,7 @@
 			display: none;
 		}
 		.logo-mini {
-			display: grid;
+			display: flex;
 		}
 		nav a {
 			padding: 0 12px;
