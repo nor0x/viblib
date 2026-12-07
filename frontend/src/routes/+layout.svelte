@@ -4,7 +4,7 @@
 	import iconLight from '#lib/assets/icon_light.png';
 	import iconDark from '#lib/assets/icon_dark.png';
 	import { page } from '$app/state';
-	import { goto } from '$app/navigation';
+	import { afterNavigate, goto } from '$app/navigation';
 	import { api } from '#lib/api.js';
 	import { settings } from '#lib/settings.svelte.js';
 	import MoodboardIcon from '#lib/components/MoodboardIcon.svelte';
@@ -12,6 +12,13 @@
 
 	let { children }: LayoutProps = $props();
 	let shuffling = $state(false);
+
+	// GoatCounter counts the first load itself (see app.html). Later pages are client-side, so
+	// count those here, but only on a new page: filters and search rewrite just the query string.
+	afterNavigate(({ type, from, to }) => {
+		if (type === 'enter' || from?.url.pathname === to?.url.pathname) return;
+		window.goatcounter?.count();
+	});
 
 	async function surprise() {
 		shuffling = true;
