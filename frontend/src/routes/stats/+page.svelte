@@ -311,8 +311,8 @@
 	</p>
 	<p>
 		Big thanks to everyone on the sub who posts and recommends. All the good
-		taste here is yours. VibLib is a fan project and isn’t affiliated
-		with Reddit or the subreddit’s moderators.
+		taste here is yours. VibLib is a fan project and isn’t affiliated with
+		Reddit or the subreddit’s moderators.
 	</p>
 	<p>
 		<strong>Have fun out there</strong>, and if you find a vibe that’s
@@ -327,11 +327,11 @@
 		padding-top: 44px;
 		padding-bottom: 22px;
 	}
-	/* The bookshelf, big: up to 420px, never wider than the column. */
+	/* The bookshelf, big: up to 380px, never wider than the column. */
 	.shelf {
 		display: flex;
 		margin-bottom: 28px;
-		--shelf-w: min(100%, 420px);
+		--shelf-w: min(100%, 380px);
 	}
 	h1 {
 		font-size: clamp(34px, 5vw, 56px);
