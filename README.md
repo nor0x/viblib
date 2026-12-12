@@ -1,8 +1,5 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="art/logo/logo_dark_hover.png" />
-    <img src="art/logo/logo_light_hover.png" alt="VibLib" width="360" />
-  </picture>
+  <img src="art/logo/logo_light_hover.png" alt="VibLib" width="360" />
 </p>
 
 # VibLib
