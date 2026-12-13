@@ -210,7 +210,7 @@
 	via the <a href="https://github.com/ArthurHeitmann/arctic_shift" target="_blank" rel="noreferrer">Arctic Shift</a> archive · book data and covers from
 	<a href="https://openlibrary.org" target="_blank" rel="noreferrer">Open Library</a>
 	<br />
-	<a href="/stats">Stats &amp; about</a> · made by <a href="https://johnnys.page" target="_blank" rel="noreferrer">Johnny</a>
+	<a href="/stats">Stats &amp; about</a> · VibLib is <a href="https://github.com/nor0x/viblib" target="_blank" rel="noreferrer">open source on GitHub</a> · made by <a href="https://johnnys.page" target="_blank" rel="noreferrer">Johnny</a>
 	<span class="footer-icon" aria-hidden="true">
 		<img class="light" src={iconLight} alt="" width="96" height="120" />
 		<img class="dark" src={iconDark} alt="" width="96" height="120" />

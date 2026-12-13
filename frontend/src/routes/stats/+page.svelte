@@ -129,7 +129,9 @@
 		Everything here comes from r/BooksThatFeelLikeThis, where people post a
 		few images with a mood and everyone else suggests books that feel like
 		it. This is how much of that has been collected so far{#if s.lastIngestedAt},
-			last updated {timeAgo(s.lastIngestedAt)}{/if}.
+			last updated {timeAgo(s.lastIngestedAt)}{/if}. VibLib is open source;
+		you can explore the code on
+		<a href="https://github.com/nor0x/viblib" target="_blank" rel="noreferrer">GitHub</a>.
 	</p>
 </section>
 
@@ -444,6 +446,7 @@
 	.about {
 		padding-bottom: 12px;
 	}
+	.hero a,
 	.about a,
 	.prose li a {
 		color: var(--accent);
