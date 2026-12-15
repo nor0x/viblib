@@ -4,7 +4,7 @@
 	import iconLight from '#lib/assets/icon_light.png';
 	import iconDark from '#lib/assets/icon_dark.png';
 	import { page } from '$app/state';
-	import { goto } from '$app/navigation';
+	import { afterNavigate, goto } from '$app/navigation';
 	import { api } from '#lib/api.js';
 	import { settings } from '#lib/settings.svelte.js';
 	import MoodboardIcon from '#lib/components/MoodboardIcon.svelte';
@@ -12,6 +12,13 @@
 
 	let { children }: LayoutProps = $props();
 	let shuffling = $state(false);
+
+	// GoatCounter counts the first load itself (see app.html). Later pages are client-side, so
+	// count those here, but only on a new page: filters and search rewrite just the query string.
+	afterNavigate(({ type, from, to }) => {
+		if (type === 'enter' || from?.url.pathname === to?.url.pathname) return;
+		window.goatcounter?.count();
+	});
 
 	async function surprise() {
 		shuffling = true;
@@ -203,7 +210,7 @@
 	via the <a href="https://github.com/ArthurHeitmann/arctic_shift" target="_blank" rel="noreferrer">Arctic Shift</a> archive · book data and covers from
 	<a href="https://openlibrary.org" target="_blank" rel="noreferrer">Open Library</a>
 	<br />
-	<a href="/stats">Stats &amp; about</a> · made by <a href="https://johnnys.page" target="_blank" rel="noreferrer">Johnny</a>
+	<a href="/stats">Stats &amp; about</a> · VibLib is <a href="https://github.com/nor0x/viblib" target="_blank" rel="noreferrer">open source on GitHub</a> · made by <a href="https://johnnys.page" target="_blank" rel="noreferrer">Johnny</a>
 	<span class="footer-icon" aria-hidden="true">
 		<img class="light" src={iconLight} alt="" width="96" height="120" />
 		<img class="dark" src={iconDark} alt="" width="96" height="120" />

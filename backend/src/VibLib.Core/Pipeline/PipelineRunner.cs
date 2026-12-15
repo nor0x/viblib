@@ -83,16 +83,25 @@ public class PipelineRunner(
             batch.Clear();
         }
 
-        await foreach (var sp in arcticShift.GetPostsAsync(options.Subreddit, options.After, options.Before, ct))
+        try
         {
-            if (sp.IsRemoved || sp.Images.Count == 0 || sp.NumComments < options.MinComments)
+            await foreach (var sp in arcticShift.GetPostsAsync(options.Subreddit, options.After, options.Before, ct))
             {
-                skipped++;
-                continue;
+                if (sp.IsRemoved || sp.Images.Count == 0 || sp.NumComments < options.MinComments)
+                {
+                    skipped++;
+                    continue;
+                }
+                batch.Add(sp);
+                if (batch.Count >= 100) await FlushAsync();
+                if (options.MaxPosts is { } max && added + updated + batch.Count >= max) break;
             }
-            batch.Add(sp);
-            if (batch.Count >= 100) await FlushAsync();
-            if (options.MaxPosts is { } max && added + updated + batch.Count >= max) break;
+        }
+        // Arctic Shift still failing after retries: keep what was synced and let the later stages
+        // run; the next run covers the same window again.
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
+        {
+            logger.LogError("Post sync stopped early, Arctic Shift kept failing: {Error}", ex.Message);
         }
         if (batch.Count > 0) await FlushAsync();
 
@@ -100,6 +109,8 @@ public class PipelineRunner(
             added, updated, skipped);
         return added;
     }
+
+    private const int MaxCommentFailuresInARow = 3;
 
     /// <summary>
     /// Stage 2: fetch comment trees for posts that don't have them yet. Threads keep growing for
@@ -119,9 +130,26 @@ public class PipelineRunner(
 
         var total = 0;
         var done = 0;
+        var failed = 0;
+        var failedInARow = 0;
         foreach (var postId in postIds)
         {
-            var comments = await arcticShift.GetCommentsAsync(postId, ct);
+            IReadOnlyList<SourceComment> comments;
+            try
+            {
+                comments = await arcticShift.GetCommentsAsync(postId, ct);
+                failedInARow = 0;
+            }
+            // One thread Arctic Shift can't serve shouldn't sink the run; it stays pending for the
+            // next one. Several in a row means the archive is down, so stop asking.
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
+            {
+                failed++;
+                logger.LogError("Comments failed for post {PostId}, will retry next run: {Error}", postId, ex.Message);
+                if (++failedInARow < MaxCommentFailuresInARow) continue;
+                logger.LogError("Comments: Arctic Shift failed {Count} posts in a row, skipping the rest until the next run", failedInARow);
+                break;
+            }
             await using var db = dbFactory();
             var known = await db.Comments.Where(c => c.PostId == postId).ToDictionaryAsync(c => c.Id, ct);
             foreach (var sc in comments)
@@ -153,7 +181,8 @@ public class PipelineRunner(
 
             if (++done % 25 == 0) logger.LogInformation("Comments: {Done}/{Count} posts", done, postIds.Count);
         }
-        logger.LogInformation("Comments: {Total} new comments across {Count} posts", total, postIds.Count);
+        logger.LogInformation("Comments: {Total} new comments across {Count} posts", total, done);
+        if (failed > 0) logger.LogWarning("Comments: {Failed} of {Count} posts failed and stay pending", failed, postIds.Count);
         return total;
     }
 

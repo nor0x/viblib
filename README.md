@@ -1,8 +1,33 @@
+<p align="center">
+  <img src="art/logo/logo_light_hover.png" alt="VibLib" width="360" />
+</p>
+
 # VibLib
 
-An archive of [r/BooksThatFeelLikeThis](https://www.reddit.com/r/BooksThatFeelLikeThis/): people post
-images with a mood, and commenters suggest books that feel like it. A .NET pipeline collects the
-images and book recommendations into SQLite, and a Svelte app lets you browse them by vibe or by book.
+**Find your next book by the way it feels.**
+
+## Welcome
+
+Welcome to VibLib! Explore books through moods, images, and the readers who connect them.
+Inspired by [r/BooksThatFeelLikeThis](https://www.reddit.com/r/BooksThatFeelLikeThis/), where people
+share an image and ask for books with the same feeling, VibLib turns those recommendations into
+a browsable, searchable library of vibes.
+
+[Explore VibLib →](https://viblib.johnnys.page)
+
+![VibLib homepage showing a collage of visual moods and the heading “Books that feel like this.”](art/screenshots/home.png)
+
+## What is VibLib?
+
+VibLib is a visual book-discovery app and archive. Browse image-led recommendations, search for
+a mood or a book, get lost in an endless moodboard, or let a random vibe surprise you.
+
+A .NET pipeline collects posts and book recommendations into SQLite, matches books with Open
+Library, and powers a SvelteKit frontend. Book extraction works locally with free heuristics;
+Claude and OpenAI are optional. Reddit posts, images, and book covers come from third parties;
+their availability here does not grant redistribution rights.
+
+## Project structure
 
 ```
 frontend/   SvelteKit + TypeScript single-page app
@@ -231,3 +256,12 @@ Books in a post are ranked by votes: each mentioning comment counts once, plus i
 dotnet test backend/tests/VibLib.Tests
 cd frontend && npm run check
 ```
+
+## License
+
+VibLib's code is available under the [MIT License](LICENSE). Third-party posts, images, and book
+covers may have separate rights and are not covered by that license.
+
+<p align="center">
+  <img src="art/logo/icon.png" alt="VibLib plant icon" width="96" />
+</p>

@@ -28,9 +28,13 @@ public record SourceComment(string Id, string ParentId, string? Author, string B
 /// unauthenticated server traffic, while Arctic Shift mirrors posts and comments with
 /// near-current scores and no key.
 /// </summary>
-public class ArcticShiftClient(HttpClient http, ILogger<ArcticShiftClient> logger)
+public class ArcticShiftClient(HttpClient http, ILogger<ArcticShiftClient> logger, TimeSpan? firstRetryDelay = null)
 {
     public const string BaseUrl = "https://arctic-shift.photon-reddit.com";
+
+    private const int MaxAttempts = 7;
+    private static readonly TimeSpan MaxRetryDelay = TimeSpan.FromMinutes(1);
+    private readonly TimeSpan _firstRetryDelay = firstRetryDelay ?? TimeSpan.FromSeconds(2);
 
     /// <summary>Pages through posts in ascending creation order.</summary>
     public async IAsyncEnumerable<SourcePost> GetPostsAsync(
@@ -197,6 +201,10 @@ public class ArcticShiftClient(HttpClient http, ILogger<ArcticShiftClient> logge
         return bestWidth >= 640 ? best : null;
     }
 
+    /// <summary>
+    /// GETs JSON, retrying rate limits, server errors and Arctic Shift's query timeouts with
+    /// exponential backoff (2s doubling up to 1 min, about 2 min in total).
+    /// </summary>
     private async Task<JsonDocument> GetJsonAsync(string url, CancellationToken ct)
     {
         for (var attempt = 1; ; attempt++)
@@ -204,18 +212,45 @@ public class ArcticShiftClient(HttpClient http, ILogger<ArcticShiftClient> logge
             try
             {
                 using var response = await http.GetAsync(url, ct);
-                if ((int)response.StatusCode == 429 || (int)response.StatusCode >= 500)
-                    throw new HttpRequestException($"HTTP {(int)response.StatusCode}", null, response.StatusCode);
-                response.EnsureSuccessStatusCode();
+                if (!response.IsSuccessStatusCode)
+                {
+                    // Arctic Shift answers an overloaded database with 422 {"error": "Timeout. Maybe slow down a bit"}.
+                    var error = await ReadErrorAsync(response, ct);
+                    var status = (int)response.StatusCode;
+                    var transient = status is 429 or >= 500 || status == 422 && error?.Contains("Timeout", StringComparison.OrdinalIgnoreCase) == true;
+                    throw new ArcticShiftException($"HTTP {status}{(error is null ? "" : $": {error}")}", response.StatusCode, transient);
+                }
                 await using var stream = await response.Content.ReadAsStreamAsync(ct);
                 return await JsonDocument.ParseAsync(stream, new JsonDocumentOptions { MaxDepth = 1024 }, ct);
             }
-            catch (Exception ex) when (attempt < 5 && ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
+            catch (Exception ex) when (attempt < MaxAttempts && !ct.IsCancellationRequested && IsTransient(ex))
             {
-                var delay = TimeSpan.FromSeconds(Math.Pow(2, attempt));
+                var delay = TimeSpan.FromTicks(Math.Min(_firstRetryDelay.Ticks << (attempt - 1), MaxRetryDelay.Ticks));
                 logger.LogWarning("Arctic Shift request failed ({Error}); retrying in {Delay}s", ex.Message, delay.TotalSeconds);
                 await Task.Delay(delay, ct);
             }
+        }
+    }
+
+    /// <summary>Worth retrying: rate limits, server errors and timeouts, network failures, HttpClient timeouts.</summary>
+    private static bool IsTransient(Exception ex) => ex switch
+    {
+        ArcticShiftException e => e.Transient,
+        HttpRequestException or TaskCanceledException => true,
+        _ => false,
+    };
+
+    private static async Task<string?> ReadErrorAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        try
+        {
+            var body = await response.Content.ReadAsStringAsync(ct);
+            using var doc = JsonDocument.Parse(body);
+            return Str(doc.RootElement, "error");
+        }
+        catch (JsonException)
+        {
+            return null;
         }
     }
 
@@ -227,4 +262,11 @@ public class ArcticShiftClient(HttpClient http, ILogger<ArcticShiftClient> logge
 
     private static long Long(JsonElement e, string name) =>
         e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? (long)v.GetDouble() : 0;
+}
+
+/// <summary>A non-success answer from Arctic Shift; <see cref="Transient"/> ones are worth retrying later.</summary>
+public class ArcticShiftException(string message, HttpStatusCode status, bool transient)
+    : HttpRequestException(message, null, status)
+{
+    public bool Transient { get; } = transient;
 }
