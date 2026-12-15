@@ -84,6 +84,11 @@ if grep -q 'Time limit reached' "$log"; then
 else
   status="✅ Finished all stages in $(duration "$seconds")${TIME_LIMIT:+ (limit ${TIME_LIMIT} min)}"
 fi
+# Arctic Shift requests that failed even after retries; their posts stay pending for the next run.
+arctic_failures=$(grep -cE 'Post sync stopped early|Comments failed for post' "$log" || true)
+if [ "${arctic_failures:-0}" -gt 0 ]; then
+  status+="; ⚠️ $(n "$arctic_failures") Arctic Shift requests kept failing, the next run retries them"
+fi
 
 echo "## 📚 Ingest run${GITHUB_RUN_NUMBER:+ #$GITHUB_RUN_NUMBER}: $(n "$new_posts") new posts, $(n "$found_recs") recommendations, $(n "$new_books") new books"
 echo
