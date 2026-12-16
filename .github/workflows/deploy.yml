@@ -41,10 +41,14 @@ jobs:
 
       # build:api copies the static SvelteKit build into the API's wwwroot, so `dotnet publish` picks it up.
       # SITE_URL (see frontend/src/env.ts) makes the link-preview URLs in app.html absolute;
-      # without it they stay root-relative.
+      # without it they stay root-relative. AMAZON_TAG (an Amazon Associates tracking ID) turns on
+      # the affiliate links to books; AMAZON_DOMAIN is the store it belongs to (default www.amazon.com).
+      # Both may be repository variables or secrets; the tag ends up in the public bundle either way.
       - name: Build web app
         env:
           SITE_URL: ${{ vars.MONSTERASP_URL || secrets.MONSTERASP_URL }}
+          AMAZON_TAG: ${{ vars.AMAZON_TAG || secrets.AMAZON_TAG }}
+          AMAZON_DOMAIN: ${{ vars.AMAZON_DOMAIN || secrets.AMAZON_DOMAIN }}
         run: |
           npm ci --prefix frontend
           npm run check --prefix frontend

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
+	import { amazonEnabled, amazonUrl } from '#lib/amazon.js';
 	import { redditCommentUrl, timeAgo } from '#lib/api.js';
 	import BookCover from '#lib/components/BookCover.svelte';
 	import Mention from '#lib/components/Mention.svelte';
@@ -103,6 +104,9 @@
 						<a class="title" href="/books/{entry.book.id}">{entry.book.title}</a>
 						<div class="muted small">
 							{entry.book.author ?? 'Unknown author'}{entry.firstPublishYear ? ` · ${entry.firstPublishYear}` : ''}
+							{#if amazonEnabled}
+								· <a class="buy" href={amazonUrl(entry.book.title, entry.book.author)} target="_blank" rel="sponsored noopener">Amazon ↗</a>
+							{/if}
 						</div>
 						<div class="votes small">
 							<strong>{entry.mentions}</strong> reader{entry.mentions === 1 ? '' : 's'} ·
@@ -280,6 +284,12 @@
 	}
 	.small {
 		font-size: 13px;
+	}
+	.buy {
+		color: inherit;
+	}
+	.buy:hover {
+		color: var(--accent);
 	}
 	.unsure {
 		color: var(--ink-3);

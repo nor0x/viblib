@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { amazonEnabled } from "#lib/amazon.js";
 	import { compactNumber, timeAgo, usd } from "#lib/api.js";
 	import BarList from "#lib/components/BarList.svelte";
 	import ColumnChart from "#lib/components/ColumnChart.svelte";
@@ -316,6 +317,13 @@
 		taste here is yours. VibLib is a fan project and isn’t affiliated with
 		Reddit or the subreddit’s moderators.
 	</p>
+	{#if amazonEnabled}
+		<p>
+			The Amazon links next to books are affiliate links: as an Amazon
+			Associate I earn from qualifying purchases. It costs you nothing extra
+			and helps pay for the AI that picks the books out of all those comments.
+		</p>
+	{/if}
 	<p>
 		<strong>Have fun out there</strong>, and if you find a vibe that’s
 		missing or a book that’s misidentified, please send me a

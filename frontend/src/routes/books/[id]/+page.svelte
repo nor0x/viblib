@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { amazonEnabled, amazonUrl } from '#lib/amazon.js';
 	import { cardRatio } from '#lib/api.js';
 	import BookCover from '#lib/components/BookCover.svelte';
 	import ImageCarousel from '#lib/components/ImageCarousel.svelte';
@@ -25,6 +26,9 @@
 			{book.posts.length} different vibe{book.posts.length === 1 ? '' : 's'}.
 		</p>
 		<div class="links">
+			{#if amazonEnabled}
+				<a class="btn primary" href={amazonUrl(book.title, book.author)} target="_blank" rel="sponsored noopener">Find on Amazon ↗</a>
+			{/if}
 			{#if book.openLibraryUrl}<a class="btn" href={book.openLibraryUrl} target="_blank" rel="noreferrer">Open Library ↗</a>{/if}
 			<a class="btn" href={searchUrl} target="_blank" rel="noreferrer">Search the web ↗</a>
 		</div>

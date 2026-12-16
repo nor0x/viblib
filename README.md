@@ -57,6 +57,11 @@ cd frontend && npm install && npm run dev
 For a single deployable, run `npm run build:api` in `frontend/`. That copies the static build into
 the API's `wwwroot`, and the API then serves the app with an SPA fallback.
 
+Set `AMAZON_TAG` (an Amazon Associates tracking ID) when building to add Amazon links to books,
+plus the affiliate disclosure on the stats page. `AMAZON_DOMAIN` picks the store the ID belongs to
+(default `www.amazon.com`). Without a tag, no Amazon links are shown. The deploy workflow reads
+both from repository variables or secrets.
+
 ## The pipeline
 
 `VibLib.Ingest <command>`. Every stage only picks up unfinished work, so you can stop it with
