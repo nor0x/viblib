@@ -57,10 +57,11 @@ cd frontend && npm install && npm run dev
 For a single deployable, run `npm run build:api` in `frontend/`. That copies the static build into
 the API's `wwwroot`, and the API then serves the app with an SPA fallback.
 
-Set `AMAZON_TAG` (an Amazon Associates tracking ID) when building to add Amazon links to books,
-plus the affiliate disclosure on the stats page. `AMAZON_DOMAIN` picks the store the ID belongs to
-(default `www.amazon.com`). Without a tag, no Amazon links are shown. The deploy workflow reads
-both from repository variables or secrets.
+Set `AMAZON_TAG` (an Amazon.com Associates tracking ID) when building to add Amazon links to books,
+plus the affiliate disclosure on the stats page. With `AMAZON_TAG_DE` (an Amazon.de tracking ID) as
+well, readers whose time zone is in Germany, Austria, Switzerland, Liechtenstein or Luxembourg get
+amazon.de links instead. Without a tag, no Amazon links are shown. The deploy workflow reads both
+from repository variables or secrets.
 
 ## The pipeline
 

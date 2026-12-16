@@ -13,14 +13,14 @@ export const variables = defineEnvVars({
 		public: true,
 		static: true,
 		description:
-			'Amazon Associates tracking ID, e.g. viblib-20. Adds "Amazon" links to books and the affiliate disclosure to the footer; unset, neither is shown.',
+			'Amazon.com Associates tracking ID, e.g. viblib-20. Adds "Amazon" links to books and the affiliate disclosure to the stats page; with no Amazon tag set, neither is shown.',
 		schema: (value) => (value ?? '').trim()
 	},
-	AMAZON_DOMAIN: {
+	AMAZON_TAG_DE: {
 		public: true,
 		static: true,
 		description:
-			'Amazon store the tracking ID belongs to, e.g. www.amazon.de. Defaults to www.amazon.com.',
-		schema: (value) => (value ?? '').trim().replace(/^https?:\/\//, '').replace(/\/+$/, '') || 'www.amazon.com'
+			'Amazon.de Associates tracking ID, e.g. viblib-21. Readers in Germany, Austria, Switzerland, Liechtenstein and Luxembourg get amazon.de links with it.',
+		schema: (value) => (value ?? '').trim()
 	}
 });
