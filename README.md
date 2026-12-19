@@ -145,7 +145,8 @@ Two GitHub Actions workflows, sharing `.github/scripts/sftp.sh`:
   frontend, and publishes a self-contained **win-x86** build (the MonsterASP app pool is 32-bit).
   Then it takes the site offline with `app_offline.htm`, backs up the database as a workflow
   artifact, mirrors the release to `/wwwroot` over SFTP (never touching `App_Data/`), and brings the
-  site back up. The app applies any new EF Core migrations on startup.
+  site back up. The app applies any new EF Core migrations on startup. Its `cloudflare` job then
+  publishes the public site, see [Cloudflare in front](#cloudflare-in-front).
 - **`ingest.yml`** runs daily (and on demand, with inputs for backfilling). MonsterASP can't run
   background jobs, so the pipeline runs on GitHub. It downloads the live `vibeshelf.db`, ingests new
   posts, comments, images, books and covers, and stops cleanly after `time_limit` minutes. It then
@@ -190,11 +191,30 @@ Configure in the repository settings:
 |---|---|---|
 | secret | `MONSTERASP_HOST`, `MONSTERASP_USERNAME`, `MONSTERASP_PASSWORD` | SFTP login. Until these exist, pushes only build and test, and the ingest is skipped. |
 | variable or secret | `MONSTERASP_URL` | site URL, enables the smoke tests |
+| secret (optional) | `CLOUDFLARE_API_TOKEN` | publishes the public site to Cloudflare, see below. Without it, that job is skipped. |
 | secret (optional) | `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` | use a language model for book extraction in the ingest (Claude wins if both are set; the manual **Ingest** run has an `extractor` input to choose) |
 
 For the first fill, run **Ingest** manually with `after` set to a past date (for example `2026-06-01`).
 Each run uploads what it finished within its time limit, so re-run it (or let the schedule
 continue) until the summary shows no posts waiting for extraction.
+
+### Cloudflare in front
+
+`viblib.johnnys.page` is the `viblib` Cloudflare Worker (`cloudflare/`). The SvelteKit build is
+served from Cloudflare as Workers static assets, and only `/api/*` runs `cloudflare/worker.js`,
+which forwards it to MonsterASP. Static asset requests are free and don't count towards the Workers
+free plan's 100,000 requests a day; proxying every request, as an earlier version did, used that up
+in a busy day. `frontend/static/_headers` lets browsers keep the fingerprinted `/_app/immutable/`
+files for a year.
+
+The `cloudflare` job in `deploy.yml` builds the frontend with `SITE_URL=https://viblib.johnnys.page`
+and runs `wrangler deploy`. It needs a `CLOUDFLARE_API_TOKEN` secret, made from the **Edit
+Cloudflare Workers** token template. By hand:
+
+```bash
+SITE_URL=https://viblib.johnnys.page npm run build --prefix frontend   # plus AMAZON_TAG / AMAZON_TAG_DE
+cd cloudflare && npx wrangler deploy
+```
 
 ## Search
 

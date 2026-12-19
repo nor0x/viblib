@@ -14,3 +14,6 @@ backend/src/VibLib.Api/wwwroot/
 frontend/node_modules/
 frontend/.svelte-kit/
 frontend/build/
+
+# Cloudflare
+.wrangler/

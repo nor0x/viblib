@@ -1,0 +1,4 @@
+# Response headers for Cloudflare Workers static assets (see cloudflare/wrangler.jsonc).
+# Vite fingerprints everything under /_app/immutable, so browsers may keep it forever.
+/_app/immutable/*
+  Cache-Control: public, max-age=31536000, immutable

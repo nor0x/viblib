@@ -1,4 +1,4 @@
-name: Deploy to MonsterASP
+name: Deploy
 
 on:
   push:
@@ -181,3 +181,66 @@ jobs:
             *javascript*) ;;
             *) echo "::error::Expected $script to be served as JavaScript, got '$type'"; exit 1 ;;
           esac
+
+  # Cloudflare serves the web app as Workers static assets in front of MonsterASP: only /api/*
+  # runs the Worker (cloudflare/worker.js), so a busy day doesn't use up the free plan's daily
+  # request limit. Runs after the API deploy so the web app never calls an API older than itself.
+  cloudflare:
+    needs: deploy
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      # The public address of the site, so the link-preview URLs in index.html point there.
+      SITE_URL: https://viblib.johnnys.page
+
+    steps:
+      - name: Check Cloudflare token
+        id: token
+        run: |
+          if [ -n "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::CLOUDFLARE_API_TOKEN secret is not set, skipping the Cloudflare deploy."
+          fi
+
+      - name: Checkout
+        if: steps.token.outputs.configured == 'true'
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        if: steps.token.outputs.configured == 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build web app
+        if: steps.token.outputs.configured == 'true'
+        env:
+          AMAZON_TAG: ${{ vars.AMAZON_TAG || secrets.AMAZON_TAG }}
+          AMAZON_TAG_DE: ${{ vars.AMAZON_TAG_DE || secrets.AMAZON_TAG_DE }}
+        run: |
+          npm ci --prefix frontend
+          npm run build --prefix frontend
+
+      - name: Deploy to Cloudflare
+        if: steps.token.outputs.configured == 'true'
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          workingDirectory: cloudflare
+
+      # Assets come from Cloudflare and /api/* from MonsterASP through the Worker.
+      - name: Smoke test
+        if: steps.token.outputs.configured == 'true'
+        run: |
+          script=$(curl -s --fail "$SITE_URL/" | grep -o '/_app/immutable/entry/start\.[^"]*\.js' | head -n1)
+          [ -n "$script" ] || { echo "::error::No SvelteKit entry script found in index.html"; exit 1; }
+          type=$(curl -s --fail -o /dev/null -w '%{content_type}' "$SITE_URL$script")
+          echo "$script -> $type"
+          case "$type" in *javascript*) ;; *) echo "::error::Expected JavaScript, got '$type'"; exit 1 ;; esac
+          posts=$(curl -s --fail "$SITE_URL/api/stats" | jq -r '.posts // empty')
+          echo "posts=${posts:-<no answer>}"
+          [ -n "$posts" ] || { echo "::error::Expected $SITE_URL/api/stats to return JSON"; exit 1; }
