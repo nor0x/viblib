@@ -233,9 +233,15 @@ jobs:
           workingDirectory: cloudflare
 
       # Assets come from Cloudflare and /api/* from MonsterASP through the Worker.
+      # Under Attack mode or a challenge rule answers every request with a JavaScript challenge,
+      # which curl can't pass; that says nothing about the deploy, so only warn then.
       - name: Smoke test
         if: steps.token.outputs.configured == 'true'
         run: |
+          if curl -s -o /dev/null -D - "$SITE_URL/" | grep -qi '^cf-mitigated: *challenge'; then
+            echo "::warning::Cloudflare answers $SITE_URL with a challenge, skipping the smoke test."
+            exit 0
+          fi
           script=$(curl -s --fail "$SITE_URL/" | grep -o '/_app/immutable/entry/start\.[^"]*\.js' | head -n1)
           [ -n "$script" ] || { echo "::error::No SvelteKit entry script found in index.html"; exit 1; }
           type=$(curl -s --fail -o /dev/null -w '%{content_type}' "$SITE_URL$script")
